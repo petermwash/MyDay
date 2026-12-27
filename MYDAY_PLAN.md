@@ -1,24 +1,24 @@
 # My Day • Code review and implementation plan
 
-**Status — awaiting the go-ahead for implementation.** Use the existing `com.nyoike.myday` project as the Android shell and the [recovered planner and clock gist](docs/reference/planner-clock.gist.txt) as the design and interaction reference. Rebuild in MVVM with comprehensive KDoc from the first change. No further source recovery is required to start.
+**Status — [Phase 0 verified](docs/phase-0.md).** The existing `com.nyoike.myday` project now builds, syncs and launches. Use the [recovered planner and clock gist](docs/reference/planner-clock.gist.txt) as the design and interaction reference. Rebuild in MVVM with comprehensive KDoc from the first change.
 
 **First end-to-end milestone** — Choose tomorrow on the calendar, add a timed activity, see its matching arc and card, close the app and find the same activity offline after reopening. The three clock hands keep real time throughout. A fresh install starts empty.
 
 [Gist findings](#recovered-planner-and-clock) · [Build recovery](#2-build-recovery) · [Day](#day) · [Clock and motion](#clock-theme-and-motion) · [Habits](#habits) · [Business](#business) · [MVVM](#4-mvvm-architecture) · [KDoc](#5-kdoc-requirements) · [Milestones](#6-implementation-sequence-and-release-checks)
 
-## 1. What is in this folder
+## 1. Original project before Phase 0
 
 | Evidence | Finding | Impact |
 | --- | --- | --- |
-| [Launcher](app/src/main/AndroidManifest.xml) and [MainActivity](app/src/main/java/com/nyoike/myday/MainActivity.kt#L16) | The launcher opens “Hello Android!”. Production Kotlin consists of this file and three theme files. | Replace the greeting with the app shell after build recovery. The gist supplies the Day prototype. Habits, Business and persistence need new implementations. |
-| [Theme](app/src/main/java/com/nyoike/myday/ui/theme/Theme.kt#L36), [colors](app/src/main/java/com/nyoike/myday/ui/theme/Color.kt) and [launch theme](app/src/main/res/values/themes.xml) | The starter enables dynamic color and has purple, grey and pink fallbacks. The launch window uses a light theme. | Give the gist palette priority in both modes. Match the launch background and system bars to prevent a flash on dark launches. |
+| [Launcher](app/src/main/AndroidManifest.xml) and [MainActivity](app/src/main/java/com/nyoike/myday/MainActivity.kt) | The launcher opens “Hello Android!”. Production Kotlin consists of this file and three theme files. | Replace the greeting with the app shell after build recovery. The gist supplies the Day prototype. Habits, Business and persistence need new implementations. |
+| [Theme](app/src/main/java/com/nyoike/myday/ui/theme/Theme.kt), [colors](app/src/main/java/com/nyoike/myday/ui/theme/Color.kt) and [launch theme](app/src/main/res/values/themes.xml) | The starter enables dynamic color and has purple, grey and pink fallbacks. The launch window uses a light theme. | Give the gist palette priority in both modes. Match the launch background and system bars to prevent a flash on dark launches. |
 | [Build scripts](app/build.gradle.kts) and [versions](gradle/libs.versions.toml) | One module, Kotlin, Compose, minimum API 26, target 36, compile 36.1. Hilt and KSP are configured, including an internal validation override. There are no injection sites. | Resolve the plugin conflict and verify the gist's missing dependencies before integrating UI. |
 | [Backup rules](app/src/main/res/xml/backup_rules.xml) and [extraction rules](app/src/main/res/xml/data_extraction_rules.xml) | Backup is enabled and the template rules have no active exclusions. | Set an explicit policy before saving private records. Android can include app databases in [Auto Backup](https://developer.android.com/identity/data/autobackup). |
-| [Unit test](app/src/test/java/com/nyoike/myday/ExampleUnitTest.kt) and [device test](app/src/androidTest/java/com/nyoike/myday/ExampleInstrumentedTest.kt) | Tests cover addition and the app package name. | No test protects user workflows, time calculations or stored data. |
+| [Unit test](app/src/test/java/com/nyoike/myday/ClockAnglesTest.kt) and [device test](app/src/androidTest/java/com/nyoike/myday/LauncherTest.kt) | Original tests covered addition and the app package name. | Phase 0 replaces them with clock geometry, launcher and recreation tests. |
 
 ### Recovered planner and clock
 
-The supplied gist is preserved verbatim as a text reference outside the build. There is no Git history in this folder. Keep a separate backup and establish a local versioned baseline before replacing the starter. The review below is based on reading the gist. The prototype has not been compiled or profiled on a device.
+The supplied gist is preserved verbatim as a text reference outside the build. The original folder lacked Git history. The local tag `myday-original` and a verified Git bundle now preserve it. The review below is based on reading the gist. The prototype has not been compiled or profiled on a device.
 
 The gist already has an add flow. Tapping the clock opens a split dashboard, **+** opens `EventForgeModal`, and saving adds an event to the clock's in-memory list. The calendar builds its own agenda from a separate demo generator. This is why a new activity can appear on the clock and disappear from the calendar.
 
@@ -37,7 +37,7 @@ The gist already has an add flow. Tapping the clock opens a split dashboard, **+
 
 ## 2. Build recovery
 
-Android Studio and Gradle logs show four sync failures while applying `org.jetbrains.kotlin.android` 2.2.21. The plugin tries to cast the new Android application extension to `BaseExtension`. [gradle.properties](gradle.properties#L16) disables built-in Kotlin and the [app plugin block](app/build.gradle.kts#L1) applies the older plugin while AGP's new DSL remains enabled. This explains the observed failure before app compilation.
+Before recovery, Android Studio and Gradle logs showed repeated sync failures while applying `org.jetbrains.kotlin.android` 2.2.21. The plugin tries to cast the new Android application extension to `BaseExtension`. At `myday-original`, `gradle.properties` disabled built-in Kotlin and the app plugin block applied the older plugin while the new DSL was enabled. This explains the observed failure before app compilation.
 
 **Offline diagnosis** — I ran `:app:assembleDebug` in temporary copies with a separate Gradle home, the locally available distribution and read-only access to the dependency cache. The shared cache was left intact.
 
@@ -48,7 +48,7 @@ Android Studio and Gradle logs show four sync failures while applying `org.jetbr
 | Original setup plus `-Pandroid.newDsl=false` | Passed configuration with deprecation warnings. Offline dependency resolution stopped at missing `hilt-android:2.59.2`. |
 | Built-in Kotlin with unused Hilt and KSP removed | Reached `:app:compileDebugKotlin`. The local cache lacked `kotlin-build-tools-impl:2.2.21`. |
 
-The earlier tests demonstrate two plugin conflicts and incomplete offline dependencies. There is no evidence here of cache tampering. None of these builds produced a new APK. After implementation approval, run the first online build in isolation against the starter project.
+The earlier tests demonstrate two plugin conflicts and incomplete offline dependencies. There is no evidence here of cache tampering. None of these builds produced a new APK. The recovery build uses a fresh, isolated Gradle home.
 
 **Repair sequence**
 
@@ -57,7 +57,7 @@ The earlier tests demonstrate two plugin conflicts and incomplete offline depend
 3. Resolve any missing dependencies from the declared repositories in an isolated Gradle home. Verify the wrapper, review dependency verification metadata and pin versions. If a specific file fails integrity checks, quarantine and fetch that artifact again. Preserve the shared cache.
 4. Require successful IDE sync, `./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug`, a repeat offline build with warmed dependencies, and a cold launch on a test device. Check the correct activity is packaged. Capture a version-controlled baseline before feature work.
 
-The configured distribution hash matches Gradle 9.3.1. The local wrapper JAR hash matches a published Gradle 9.1.0 wrapper. Align it with 9.3.1 during maintenance. These checks cover the [published wrapper and distribution checksums](https://gradle.org/release-checksums/), leaving the rest of the cache unaudited.
+The configured distribution hash matches Gradle 9.3.1. The original wrapper JAR matched the published Gradle 9.1.0 wrapper. Phase 0 regenerated the JAR and scripts using Gradle 9.3.1. These checks cover the [published wrapper and distribution checksums](https://gradle.org/release-checksums/), leaving the rest of the cache unaudited.
 
 ## 3. How the app should work
 
@@ -189,7 +189,7 @@ Use [Kotlin's KDoc conventions](https://kotlinlang.org/docs/kotlin-doc.html). St
 
 ## 6. Implementation sequence and release checks
 
-Begin only after the user authorizes implementation. Work in small, reviewable changes. Apply the MVVM and KDoc rules at each step.
+Implementation is authorized. Work in small, reviewable changes. Apply the MVVM and KDoc rules at each step.
 
 | Order | Deliverable | Ready when |
 | --- | --- | --- |

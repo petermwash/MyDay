@@ -1,0 +1,4 @@
+# Preserve the wrapper line endings produced by Gradle on Windows.
+/gradlew.bat -text whitespace=cr-at-eol
+/gradlew text eol=lf
+/docs/reference/planner-clock.gist.txt -text
