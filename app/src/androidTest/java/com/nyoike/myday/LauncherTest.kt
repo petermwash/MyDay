@@ -2,21 +2,23 @@ package com.nyoike.myday
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 
 /**
- * Verifies that the debug APK contains the expected launcher and draws real Compose content.
- * This catches packaging and startup regressions that a host-side unit test cannot detect.
+ * Verifies the installed APK, visible Day surface and restoration of selection across
+ * activity recreation. Tests drive semantic buttons instead of device-specific pixels.
  */
 class LauncherTest {
-    /** Starts the actual launcher for each test and waits for Compose to finish drawing. */
+    /** Starts the registered Android launcher and waits for the initial composition. */
     @get:Rule
     val screen = createAndroidComposeRule<MainActivity>()
 
-    /** Checks the installed application ID and resolved launcher against the manifest contract. */
+    /** Prevents changes to the application ID or launcher from silently breaking installation. */
     @Test
     fun launcherResolvesToMyDay() {
         val activity = screen.activity
@@ -27,11 +29,27 @@ class LauncherTest {
         )
     }
 
-    /** The baseline screen must render again after the activity is destroyed and recreated. */
+    /** The clock and week dock remain usable after toggling the half-day and rotating. */
     @Test
-    fun starterSurvivesRecreation() {
-        screen.onNodeWithText("Hello Android!").assertIsDisplayed()
+    fun daySurvivesRecreation() {
+        val before = if (java.time.LocalTime.now().hour < 12) "AM" else "PM"
+        val after = if (before == "AM") "PM" else "AM"
+        screen.onNodeWithText(before).performClick()
         screen.activityRule.scenario.recreate()
-        screen.onNodeWithText("Hello Android!").assertIsDisplayed()
+        screen.onNodeWithText(after).assertIsDisplayed()
+        screen.onNodeWithText("Calendar ↑").performClick()
+        screen.onNodeWithText("Done").assertIsDisplayed().performClick()
+        screen.onNodeWithContentDescription("Day details,", substring = true).assertIsDisplayed()
+    }
+
+    /** The theme action always announces the opposite appearance after a change. */
+    @Test
+    fun themeActionReverses() {
+        val night = screen.activity.resources.configuration.uiMode and
+            android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val action = if (night) "Use light theme" else "Use dark theme"
+        val reverse = if (night) "Use dark theme" else "Use light theme"
+        screen.onNodeWithContentDescription(action).performClick()
+        screen.onNodeWithContentDescription(reverse).assertIsDisplayed()
     }
 }

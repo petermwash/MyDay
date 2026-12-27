@@ -1,6 +1,8 @@
 # My Day • Code review and implementation plan
 
-**Status — [Phase 0 verified](docs/phase-0.md).** The existing `com.nyoike.myday` project now builds, syncs and launches. Use the [recovered planner and clock gist](docs/reference/planner-clock.gist.txt) as the design and interaction reference. Rebuild in MVVM with comprehensive KDoc from the first change.
+**Status — [Phase 0 verified](docs/phase-0.md), Phase 1 in progress.** The existing `com.nyoike.myday` project now builds, syncs and launches. The [Day screen](app/src/main/java/com/nyoike/myday/day/DayScreen.kt) and [ViewModel](app/src/main/java/com/nyoike/myday/day/DayViewModel.kt) start the port of the [recovered planner and clock gist](docs/reference/planner-clock.gist.txt).
+
+**Current scope** — The clock, half-day selection, theme switch, empty details panel, week dock and date carousel are available for review. The [KDoc test](app/src/test/java/com/nyoike/myday/KDocCoverageTest.kt) checks production and test Kotlin. Remaining Phase 1 work includes the editor, detailed event rendering with test fixtures, large-screen layouts and motion checks. Data entry and storage follow in the next milestones. No demo schedules ship.
 
 **First end-to-end milestone** — Choose tomorrow on the calendar, add a timed activity, see its matching arc and card, close the app and find the same activity offline after reopening. The three clock hands keep real time throughout. A fresh install starts empty.
 

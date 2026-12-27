@@ -1,6 +1,9 @@
+import org.jetbrains.dokka.gradle.engine.parameters.VisibilityModifier
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.dokka)
 }
 
 android {
@@ -42,6 +45,7 @@ android {
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.activity.compose)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
@@ -50,10 +54,33 @@ dependencies {
     implementation(libs.androidx.compose.material3)
 
     testImplementation(libs.junit)
+    // Parse handwritten declarations in JVM tests only. The compiler stays out of the APK.
+    testImplementation(libs.kotlin.compiler.embeddable)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
+}
+
+// Comments need to invalidate the documentation check even when bytecode is unchanged.
+tasks.withType<Test>().configureEach {
+    inputs.files(fileTree("src") { include("**/*.kt") })
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
+// Include private drawing and transition helpers in the developer handbook.
+dokka {
+    dokkaPublications.configureEach {
+        offlineMode.set(true)
+        suppressInheritedMembers.set(true)
+    }
+    dokkaSourceSets.configureEach {
+        documentedVisibilities.set(
+            setOf(VisibilityModifier.Public, VisibilityModifier.Internal,
+                VisibilityModifier.Private, VisibilityModifier.Protected),
+        )
+        reportUndocumented.set(true)
+    }
 }

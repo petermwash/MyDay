@@ -1,56 +1,42 @@
 package com.nyoike.myday.ui.theme
 
-import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.Color
 
-/** Fallback foreground accents for a dark surface when dynamic colors are unavailable. */
-private val DarkColorScheme = darkColorScheme(
-    primary = Purple80,
-    secondary = PurpleGrey80,
-    tertiary = Pink80
+/** Material roles for controls on the dark canvas. Cyan foregrounds remain clear on charcoal. */
+private val DarkScheme = darkColorScheme(
+    primary = DarkClock.dial.first(), onPrimary = Ink,
+    surface = Color(0xFF1A1A1C), onSurface = Color.White,
+    background = Ink, onBackground = Color.White,
+    onSurfaceVariant = Color(0xFFBEBEC7), outlineVariant = Color(0xFF39393F),
 )
 
-/** Fallback foreground accents for the light theme used by the starter. */
-private val LightColorScheme = lightColorScheme(
-    primary = Purple40,
-    secondary = PurpleGrey40,
-    tertiary = Pink40
+/** The light canvas uses a warm paper base and white controls from the original dashboard. */
+private val LightScheme = lightColorScheme(
+    primary = LightClock.dial.first(), onPrimary = Color.White,
+    surface = Color.White, onSurface = Color(0xFF1D1D1D),
+    background = Paper, onBackground = Color(0xFF1D1D1D),
+    onSurfaceVariant = Color(0xFF59565F), outlineVariant = Color(0xFFDEDAD5),
 )
 
 /**
- * Supplies Material colors and typography to all children of the starter screen.
+ * Supplies fixed My Day colors so the user's wallpaper cannot replace the clock gradients.
  *
- * @param darkTheme Uses the device setting unless explicitly overridden for previews.
- * @param dynamicColor Allows wallpaper-based colors on Android 12 and later.
- * @param content UI rendered with the selected scheme and shared typography.
+ * @param darkTheme Current appearance. Previews may override the system choice.
+ * @param content UI rendered with the same surface, text roles and type scale as the clock.
  */
 @Composable
 fun MyDayTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    // Dynamic color is available on Android 12+
-    dynamicColor: Boolean = true,
-    content: @Composable () -> Unit
+    content: @Composable () -> Unit,
 ) {
-    val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-
-        darkTheme -> DarkColorScheme
-        else -> LightColorScheme
-    }
-
     MaterialTheme(
-        colorScheme = colorScheme,
+        colorScheme = if (darkTheme) DarkScheme else LightScheme,
         typography = Typography,
-        content = content
+        content = content,
     )
 }

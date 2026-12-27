@@ -25,5 +25,6 @@ The command-line build used a separate Gradle home. A read-only comparison of th
 | Geometry unit tests | Three passed, including every whole second over 24 hours, rollover and fractional hand positions. |
 | Android lint | Zero errors. Eight upgrade advisories for target SDK and pinned toolchain or library versions. No suppressions were added. |
 | Cold launch | Installed both APKs on an isolated API 36 emulator. A forced cold start of `com.nyoike.myday/.MainActivity` returned `Status: ok`. A screenshot confirmed the greeting on screen. |
+| Instrumentation | The initial emulator timed out during instrumented process startup, before the starter assertions ran. Android also reported startup timeouts for system services. The launch result above comes from the separate manual cold start. |
 
 See the [build guide](../README.md) for repeatable commands. Keep the SDK and toolchain upgrade review separate from this baseline.

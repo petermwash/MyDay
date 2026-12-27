@@ -4,63 +4,49 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.tooling.preview.Preview
+import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.nyoike.myday.day.DayScreen
+import com.nyoike.myday.day.DayViewModel
+import com.nyoike.myday.day.rememberLocalTime
 import com.nyoike.myday.ui.theme.MyDayTheme
 
 /**
- * Hosts the Compose content for My Day and owns Android window configuration.
- *
- * Android starts this activity through the launcher intent. Keeping the host free of
- * scheduling logic lets the same content render in previews and device tests.
+ * My Day's Android entry point. Owns the window and lifecycle while the Day ViewModel
+ * owns navigation and selection. Child screens can be rendered with deterministic preview data.
  */
 class MainActivity : ComponentActivity() {
+    /** Reuses one Day controller across rotations and restores its small saved-state keys. */
+    private val day by viewModels<DayViewModel>()
+
     /**
-     * Enables edge-to-edge drawing and installs the themed root exactly once per creation.
+     * Installs the edge-to-edge Compose host and updates both system bars with the chosen theme.
      *
-     * @param savedInstanceState Previous instance state, or null on a fresh launch.
-     * Restoration is delegated to the activity and Compose state registries.
+     * @param savedInstanceState State supplied by Android after recreation, null on first launch.
+     * The base activity restores the registry before the ViewModel is requested.
      */
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            MyDayTheme {
-                Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-                    Greeting(
-                        name = "Android",
-                        modifier = Modifier.padding(innerPadding)
-                    )
-                }
+            val state by day.uiState.collectAsStateWithLifecycle()
+            val dark = state.dark ?: isSystemInDarkTheme()
+            SideEffect {
+                val bars = WindowCompat.getInsetsController(window, window.decorView)
+                bars.isAppearanceLightStatusBars = !dark
+                bars.isAppearanceLightNavigationBars = !dark
+            }
+            MyDayTheme(dark) {
+                DayScreen(
+                    state = state, dark = dark, now = rememberLocalTime(),
+                    show = day::show, chooseDate = day::selectDate, today = day::followNow,
+                    setDark = day::setDark, setMorning = day::setMorning,
+                )
             }
         }
-    }
-}
-
-/**
- * Renders the original starter label during build recovery.
- *
- * @param name Display name inserted into the greeting.
- * @param modifier Layout supplied by the host, including the scaffold's safe padding.
- */
-@Composable
-fun Greeting(name: String, modifier: Modifier = Modifier) {
-    Text(
-        text = "Hello $name!",
-        modifier = modifier
-    )
-}
-
-/** Renders the same starter content without requiring an Android activity. */
-@Preview(showBackground = true)
-@Composable
-fun GreetingPreview() {
-    MyDayTheme {
-        Greeting("Android")
     }
 }

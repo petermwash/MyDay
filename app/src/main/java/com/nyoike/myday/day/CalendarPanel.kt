@@ -1,0 +1,191 @@
+package com.nyoike.myday.day
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PageSize
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.nyoike.myday.ui.theme.LightClock
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import kotlin.math.abs
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.drop
+
+/**
+ * Shows the week containing [selected] with a separate indicator for [today].
+ * Selecting a weekday invokes [chooseDate]. The month button opens [openCalendar].
+ * Using a light-mode gradient for selection keeps white numbers readable in either mode.
+ */
+@Composable
+fun WeekDock(
+    selected: LocalDate,
+    today: LocalDate,
+    chooseDate: (LocalDate) -> Unit,
+    openCalendar: () -> Unit,
+) {
+    val start = selected.minusDays(selected.dayOfWeek.value - 1L)
+    Column(
+        Modifier.padding(horizontal = 12.dp).widthIn(max = 500.dp).fillMaxWidth()
+            .clip(RoundedCornerShape(26.dp)).background(MaterialTheme.colorScheme.surface)
+            .padding(horizontal = 6.dp).padding(bottom = 10.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .clickable(role = Role.Button, onClickLabel = "Open calendar", onClick = openCalendar)
+                .padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(selected.format(DateTimeFormatter.ofPattern("MMMM yyyy")),
+                color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
+            Text("Calendar ↑", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+        }
+        Row(Modifier.fillMaxWidth()) {
+            repeat(7) { index ->
+                val date = start.plusDays(index.toLong())
+                val active = selected == date
+                val text = if (active) Color.White else MaterialTheme.colorScheme.onSurface
+                val highlight = if (active) Modifier.background(
+                    Brush.linearGradient(LightClock.dial.take(2)),
+                ) else Modifier
+                Column(
+                    Modifier.weight(1f).clip(RoundedCornerShape(20.dp)).then(highlight)
+                        .selectable(active, role = Role.Button) { chooseDate(date) }
+                        .semantics { contentDescription = date.toString() }
+                        .padding(vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(date.format(DateTimeFormatter.ofPattern("EEEEE")),
+                        fontSize = 12.sp, color = text, fontWeight = FontWeight.Medium)
+                    Text(date.dayOfMonth.toString(), fontSize = 16.sp, color = text,
+                        fontWeight = FontWeight.Bold)
+                    Box(Modifier.size(4.dp).background(if (date == today) text else Color.Transparent,
+                        RoundedCornerShape(2.dp)))
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Presents the original perspective date carousel. Epoch days provide stable keys even
+ * when the calendar is restored after midnight. Only settled pages change the selection.
+ *
+ * @param selected Initial date or last committed choice from Day.
+ * @param chooseDate Pins the date after a swipe settles or a side item is tapped.
+ * @param close Returns to the dial without clearing a pinned day.
+ * @param today Returns to live date tracking and closes the calendar.
+ * @param modifier Layer translation supplied by the parent during the 650 ms transition.
+ */
+@Composable
+fun CalendarPanel(
+    selected: LocalDate,
+    chooseDate: (LocalDate) -> Unit,
+    close: () -> Unit,
+    today: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val pivot = Int.MAX_VALUE / 2
+    val pager = rememberPagerState(initialPage = pivot + selected.toEpochDay().toInt()) { Int.MAX_VALUE }
+    val scope = rememberCoroutineScope()
+    val colors = MaterialTheme.colorScheme
+    LaunchedEffect(pager) {
+        snapshotFlow { pager.settledPage }.drop(1).collect { page ->
+            val date = LocalDate.ofEpochDay((page - pivot).toLong())
+            chooseDate(date)
+        }
+    }
+    Column(
+        modifier.fillMaxSize().background(colors.background).safeDrawingPadding().padding(vertical = 20.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(selected.format(DateTimeFormatter.ofPattern("MMM yyyy")),
+                color = colors.onBackground, fontSize = 24.sp,
+                fontWeight = FontWeight.Black, modifier = Modifier.weight(1f))
+            TextButton(onClick = today) { Text("Today") }
+            TextButton(onClick = close) { Text("Done") }
+        }
+        Spacer(Modifier.height(24.dp))
+        BoxWithConstraints(Modifier.fillMaxWidth().height(108.dp)) {
+            val width = 68.dp
+            HorizontalPager(
+                state = pager, pageSize = PageSize.Fixed(width),
+                contentPadding = PaddingValues(horizontal = ((maxWidth - width) / 2).coerceAtLeast(0.dp)),
+            ) { page ->
+                val date = LocalDate.ofEpochDay((page - pivot).toLong())
+                val active = page == pager.currentPage
+                Column(
+                    Modifier.fillMaxSize().graphicsLayer {
+                        val offset = (pager.currentPage - page + pager.currentPageOffsetFraction)
+                            .coerceIn(-3f, 3f)
+                        scaleX = 1f - (abs(offset) * 0.2f).coerceAtMost(0.4f)
+                        scaleY = scaleX
+                        rotationY = offset * 25f
+                        translationY = abs(offset) * 10.dp.toPx()
+                        cameraDistance = 12f * density
+                        alpha = 1f - (abs(offset) * 0.18f).coerceAtMost(0.45f)
+                    }.clip(RoundedCornerShape(24.dp))
+                        .background(if (active) colors.primary.copy(alpha = 0.12f) else Color.Transparent)
+                        .selectable(active, role = Role.Button) {
+                            scope.launch { pager.animateScrollToPage(page) }
+                        },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(date.format(DateTimeFormatter.ofPattern("EEE")), color = colors.onSurfaceVariant)
+                    Text(date.dayOfMonth.toString(), color = colors.onBackground,
+                        fontWeight = FontWeight.Bold, fontSize = 24.sp)
+                }
+            }
+        }
+        AnimatedContent(
+            targetState = selected,
+            transitionSpec = {
+                val direction = if (targetState > initialState) 1 else -1
+                (slideInVertically { direction * it / 4 } + fadeIn(tween(300))) togetherWith
+                    (slideOutVertically { -direction * it / 4 } + fadeOut(tween(300)))
+            },
+            label = "Day agenda",
+        ) { date ->
+            Column(Modifier.fillMaxWidth().padding(24.dp)) {
+                Text(date.format(DateTimeFormatter.ofPattern("EEEE, d MMMM")),
+                    fontWeight = FontWeight.Bold, fontSize = 22.sp, color = colors.onBackground)
+                Spacer(Modifier.height(12.dp))
+                Text("No activities scheduled", color = colors.onSurfaceVariant)
+            }
+        }
+    }
+}
