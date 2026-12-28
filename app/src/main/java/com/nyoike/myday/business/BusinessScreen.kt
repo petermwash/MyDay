@@ -15,7 +15,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.res.painterResource
+import com.nyoike.myday.R
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.testTag
@@ -39,13 +40,7 @@ internal fun BusinessShortcut(open: () -> Unit) {
     Surface(onClick = open, shape = CircleShape, color = colors.surface, modifier = Modifier.heightIn(min = 48.dp)) {
         Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Canvas(Modifier.size(18.dp)) {
-                listOf(0.45f, 0.75f, 1f).forEachIndexed { index, ratio ->
-                    val x = size.width * (0.14f + index * 0.36f)
-                    drawLine(colors.primary, Offset(x, size.height * 0.9f), Offset(x, size.height * (1f - ratio * 0.9f)),
-                        3.dp.toPx(), StrokeCap.Round)
-                }
-            }
+            Icon(painterResource(R.drawable.ic_business), null, Modifier.size(20.dp), tint = colors.primary)
             Text("Business", color = colors.primary, style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold)
         }

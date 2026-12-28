@@ -1,7 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-
     <style name="Theme.MyDay" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/launch_surface</item>
+    </style>
+
+    <!-- AndroidX supplies the same centered badge on API 26–30 as the system splash on 31+. -->
+    <style name="Theme.MyDay.Starting" parent="Theme.SplashScreen.IconBackground">
+        <item name="windowSplashScreenBackground">@color/launch_surface</item>
+        <item name="windowSplashScreenIconBackgroundColor">@color/brand_blue</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="postSplashScreenTheme">@style/Theme.MyDay</item>
     </style>
 </resources>

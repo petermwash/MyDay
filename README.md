@@ -2,6 +2,10 @@
 
 My Day is an offline Android planner under development. The [implementation plan](MYDAY_PLAN.md) lists the milestones, original design decisions and verification criteria. The [clock and planner reference](docs/reference/planner-clock.gist.txt) is an unchanged source snapshot outside the app build.
 
+## Unlock My Day
+
+My Day asks Android to verify your identity before displaying any personal screens. Use an enrolled strong biometric or the phone’s PIN, pattern or password. Without an existing screen lock, configure one in Android settings first. After leaving the app, unlock again to resume. See the [launcher artwork, lock-screen previews and security notes](docs/identity/README.md).
+
 ## Try the Day screen
 
 - Tap a weekday, swipe the dock by a week or swipe the clock by a day. In **Calendar**, tap the month to jump to a date or swipe the carousel. **Today** returns to local time.

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The three rising bars sit in a briefcase. Compose tints the single silhouette per theme. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2"
+        android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:fillColor="@android:color/transparent"
+        android:pathData="M8,6 V5 Q8,3 10,3 H14 Q16,3 16,5 V6 M5,6 H19 Q22,6 22,9 V18 Q22,21 19,21 H5 Q2,21 2,18 V9 Q2,6 5,6 M8,17 V15 M12,17 V13 M16,17 V10" />
+</vector>

@@ -23,6 +23,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import com.nyoike.myday.R
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -101,7 +103,12 @@ internal fun HabitShortcut(state: HabitsState, date: LocalDate, dark: Boolean, o
         modifier = Modifier.heightIn(min = 48.dp).semantics { stateDescription = status }) {
         Row(Modifier.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            ProgressRing(met.toFloat() / cards.size.coerceAtLeast(1), dark, 24.dp)
+            if (cards.isEmpty()) {
+                Icon(painterResource(R.drawable.ic_habits), null, Modifier.size(24.dp).padding(1.dp),
+                    tint = MaterialTheme.colorScheme.primary)
+            } else {
+                ProgressRing(met.toFloat() / cards.size, dark, 24.dp)
+            }
             Text("Habits", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold,
                 style = MaterialTheme.typography.labelLarge)
         }

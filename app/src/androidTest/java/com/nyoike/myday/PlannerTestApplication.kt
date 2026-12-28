@@ -1,6 +1,8 @@
 package com.nyoike.myday
 
 import android.app.Application
+import androidx.activity.ComponentActivity
+import com.nyoike.myday.access.*
 import android.content.Context
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.AndroidJUnitRunner
@@ -18,6 +20,17 @@ import org.junit.rules.ExternalResource
 class PlannerTestApplication : MyDayApplication() {
     /** Never start a personal ledger worker while tests are using temporary databases. */
     override val backgroundReports: Boolean = false
+
+    /** A real lock challenge can be driven deterministically without changing device enrollment. */
+    internal var challengeHandler: ((Challenge, (Challenge, Verification) -> Unit) -> Unit)? = null
+
+    /** Use a test verifier only in this test APK. Existing interaction suites unlock their own empty fixtures. */
+    override fun authenticator(
+        host: ComponentActivity, initial: Challenge, result: (Challenge, Verification) -> Unit,
+    ) = DeviceAuthenticator { challenge ->
+        val handler = challengeHandler
+        if (handler == null) result(challenge, Verification.Verified) else handler(challenge, result)
+    }
 
     /** Disable production preferences. Storage behavior has its own disposable DataStore test. */
     override val appearance: com.nyoike.myday.day.data.AppearanceStore? = null
