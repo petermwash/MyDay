@@ -18,6 +18,10 @@ The first install opens an empty planner. After a successful save, reopen My Day
 
 The saved-state registry contains navigation fields, the unfinished form, a pending confirmation and at most one inverse change. It never holds the schedule. Closing a process mid-write can interrupt acknowledgement. A restored form is unlocked and retries with the same ID. An activity rotation retains the running ViewModel. Fresh launches open the current day. [AppearanceStore](../app/src/main/java/com/nyoike/myday/day/data/AppearanceStore.kt) restores the explicit light or dark preference from DataStore. Until the first manual toggle, the system appearance applies.
 
+### Commit durability
+
+The [Room builder](../app/src/main/java/com/nyoike/myday/day/data/PlannerDatabase.kt) requests `PRAGMA synchronous = FULL` on the writer for each open. This asks SQLite to flush the transaction before the app acknowledges a save. The cost is extra storage work, so Room performs writes off the UI thread and commits related rows together. The [database tests](../app/src/androidTest/java/com/nyoike/myday/PlannerDatabaseTest.kt) read the mode in a writer transaction on both first open and reopen. See [Android's guidance on write-ahead logging and synchronization](https://developer.android.com/topic/performance/sqlite-performance-best-practices) for the difference between app termination and sudden device power loss. Continue to back up each business.
+
 ## Records and queries
 
 Each plan has a UUID, start date, title, notes and completion flag. A task may have a due minute. Activities have inclusive start and exclusive end minutes, a next-day flag and a track. Timed records keep the original time-zone ID. The displayed local date and times stay as entered across device zone changes. The editor rejects skipped minutes and records an explicit offset for each repeated minute. See [local time handling](day.md#local-time-and-travel).
@@ -36,6 +40,7 @@ For example, a 23:30–00:30 activity appears twice with one ID. Changing comple
 | [4](../app/schemas/com.nyoike.myday.day.data.PlannerDatabase/4.json) | Phase 4 adds habit identities, dated rules and daily observations. The [Habits guide](habits.md#architecture-and-storage) describes the transaction checks. |
 | [5](../app/schemas/com.nyoike.myday.day.data.PlannerDatabase/5.json) | Phase 5 adds one business profile and an append-only journal. Dated events, settlement links, correction history and coverage boundaries share the same local database. |
 | [6](../app/schemas/com.nyoike.myday.day.data.PlannerDatabase/6.json) | Phase 6 adds versioned monthly reports and cleanup receipts. [Optional cleanup](months.md#optional-cleanup) can remove only independent, fully paid cash entries in a reviewed period. |
+| [7](../app/schemas/com.nyoike.myday.day.data.PlannerDatabase/7.json) | Named business profiles retain the active selection and per-business [rent and loan instructions](release.md). The original profile is selected on upgrade. |
 
 Keep all schema exports in Git. For the next change, increment the Room version, register a preserving migration on the production builder, export the new schema and exercise the path with populated older files. There is no destructive fallback. The [Room migration guide](https://developer.android.com/training/data-storage/room/migrating-db-versions) describes the schema export and validation workflow.
 

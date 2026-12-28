@@ -59,10 +59,12 @@ class PlannerRestartTest {
             commit()
             screen.onNodeWithContentDescription(tomorrow).assertIsSelected()
             screen.onNodeWithContentDescription("Add plan").performClick()
+            // Select the mode before the keyboard resizes the sheet and verify the saved item is a task.
+            screen.onNodeWithText("Task").performClick().assertIsSelected()
             screen.onNodeWithTag("title").performTextInput("Send receipt")
-            screen.onNodeWithText("Task").performClick()
             commit()
             awaitText("Send receipt")
+            awaitText("Anytime")
             screen.onNodeWithContentDescription("Complete Send receipt").performClick()
             awaitText("1 of 2 complete")
         }

@@ -212,6 +212,8 @@ val Ledger.lockedThrough: LocalDate? get() = months.filter { it.closed }.maxOfOr
 
 /** Prevents backdating a posting or its allocation into any already reviewed period. */
 internal fun Ledger.checkUnlocked(row: Entry) {
+    ensure(row.source == null || !managed(row.source) || row.type == EntryType.Settlement,
+        "Stop future charges in Rent & loans. Generated bills can only be settled.")
     val boundary = lockedThrough ?: return
     ensure(row.date > boundary && (row.coversFrom == null || row.coversFrom > boundary),
         "This period is closed. Reopen it in Month or record a current refund.")
@@ -257,7 +259,7 @@ fun Ledger.monthView(period: YearMonth, today: LocalDate): MonthView {
 internal fun Ledger.removable(period: YearMonth): List<Entry> {
     val linked = entries.mapNotNullTo(hashSetOf()) { it.source }
     return entries.filter {
-        YearMonth.from(it.date) == period && it.type in setOf(EntryType.Income, EntryType.Expense) &&
+        YearMonth.from(it.date) == period && (it.type == EntryType.Income || it.type == EntryType.Expense) && !managed(it.id) &&
             it.outstanding == 0L && it.id !in linked && (it.coversFrom == null ||
             YearMonth.from(it.coversFrom) == period && YearMonth.from(it.coversTo) == period)
     }

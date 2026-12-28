@@ -9,16 +9,17 @@ import java.util.UUID
  * First-run setup fields. These defaults match a Kenyan service business. Explicit
  * confirmation creates the profile, so merely opening Business writes no ledger data.
  * @property id Stable identity for a retry of the same setup.
+ * @property name Display name for this separate ledger.
  * @property currency Editable ISO code.
  * @property zone Editable business zone used for local day rollover.
  * @property stock Optional switch for goods. Disabled for a services-only operation.
  */
 data class SetupDraft(
     val id: String = UUID.randomUUID().toString(), val currency: String = "KES",
-    val zone: String = "Africa/Nairobi", val stock: Boolean = false,
+    val zone: String = "Africa/Nairobi", val stock: Boolean = false, val name: String = "My business",
 ) : Serializable {
     /** Normalizes case and whitespace, then checks currency precision and time-zone validity. */
-    fun profile() = Business(id, currency.trim().uppercase(Locale.ROOT), zone.trim(), stock)
+    fun profile() = Business(id, currency.trim().uppercase(Locale.ROOT), zone.trim(), stock, name.trim())
 }
 
 /**

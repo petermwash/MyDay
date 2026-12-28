@@ -29,7 +29,13 @@ import java.time.LocalDate
  * @property begin Opens an ordinary transaction or an action on an original row.
  * @property search Updates the all-date query.
  * @property configure Updates the latest setup draft.
- * @property start Creates the one confirmed business.
+ * @property start Creates a separately named ledger and activates it.
+ * @property adding Enter or cancel additional business setup.
+ * @property select Persist an explicit switch by profile identity.
+ * @property rename Update only the current display name.
+ * @property schedule Open a loan when true or paid rent otherwise.
+ * @property stop Confirm stopping the selected instruction after this month.
+ * @property pay Confirm an actual installment against the displayed journal.
  * @property document Opens the system picker for import when true, export otherwise.
  * @property retry Resubscribes after a failed read.
  * @property dismiss Clears a transient acknowledgement.
@@ -46,6 +52,8 @@ internal class BusinessActions(
     val document: (Boolean) -> Unit = {}, val retry: () -> Unit = {}, val dismiss: () -> Unit = {},
     val refresh: () -> Unit = {}, val review: (Ledger, YearMonth, Boolean) -> Unit = { _, _, _ -> },
     val cleanup: (CleanupRequest) -> Unit = {}, val export: (MonthView) -> Unit = {},
+    val adding: (Boolean) -> Unit = {}, val select: (String) -> Unit = {}, val rename: (String) -> Unit = {},
+    val schedule: (Boolean) -> Unit = {}, val stop: (CostPlan) -> Unit = {}, val pay: (Installment) -> Unit = {},
 )
 
 /**
@@ -84,9 +92,11 @@ internal fun BusinessRoute(state: BusinessState, model: BusinessViewModel, dark:
         }, { view ->
             exporting = view
             report.launch("MyDay-${view.report.period}.txt")
-        })
-    BackHandler(state.open && state.editor == null && state.transfer == null) {
+        }, model::addBusiness, model::switchBusiness, model::renameBusiness,
+        model::beginCost, model::stopCost, model::payCost)
+    BackHandler(state.open && state.editor == null && state.cost == null && state.transfer == null) {
         when {
+            state.adding -> model.addBusiness(false)
             state.page != BusinessPage.Daily || state.filter != Breakdown.All -> model.page(BusinessPage.Daily)
             else -> model.navigate(false)
         }
@@ -96,6 +106,7 @@ internal fun BusinessRoute(state: BusinessState, model: BusinessViewModel, dark:
     SideEffect { if (state.open) visible = state }
     BusinessScreen(if (state.open) state else visible, dark, actions, setDark)
     BusinessEditor(state, model)
+    CostSheet(state, model)
     TransferSheet(state, model)
 }
 
@@ -137,7 +148,7 @@ private fun TransferSheet(state: BusinessState, model: BusinessViewModel) {
                         if (!transfer.restore) SecretField("Repeat passphrase", confirmation, !state.busy) { confirmation = it }
                     }
                 } else {
-                    Text("${incoming.business.currency} · ${incoming.business.zone} · ${incoming.entries.size} entries · ${incoming.months.size} reports",
+                    Text("${incoming.business.name} · ${incoming.plans.size} schedules · ${incoming.business.currency} · ${incoming.business.zone} · ${incoming.entries.size} entries · ${incoming.months.size} reports",
                         Modifier.stage(stages[1]), fontWeight = FontWeight.Bold)
                     Text("Restore into an empty ledger, extend matching history or recover receipt-matched details. Conflicting records will be rejected. Plans and habits stay unchanged.",
                         Modifier.stage(stages[2]))
@@ -190,12 +201,15 @@ internal fun SetupBusiness(state: BusinessState, actions: BusinessActions) {
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Set up your business", style = MaterialTheme.typography.headlineSmall,
+        Text(if (state.adding) "Add business" else "Set up your business", style = MaterialTheme.typography.headlineSmall,
             color = colors.onBackground, fontWeight = FontWeight.Black)
         Text("Your currency and business time zone apply to every entry. These settings are fixed once you start.",
             color = colors.onSurfaceVariant)
         Surface(shape = RoundedCornerShape(24.dp), color = colors.surface) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(setup.name, { text -> actions.configure { it.copy(name = text) } },
+                    Modifier.fillMaxWidth().testTag("business-name"), label = { Text("Business name") },
+                    singleLine = true, enabled = !state.busy)
                 OutlinedTextField(setup.currency, { text -> actions.configure { it.copy(currency = text) } },
                     Modifier.fillMaxWidth().testTag("business-currency"), label = { Text("Currency code") },
                     singleLine = true, enabled = !state.busy)

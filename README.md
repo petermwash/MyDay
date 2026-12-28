@@ -7,7 +7,7 @@ My Day is an offline Android planner under development. The [implementation plan
 - Tap a weekday, swipe the dock by a week or swipe the clock by a day. In **Calendar**, tap the month to jump to a date or swipe the carousel. **Today** returns to local time.
 - Use **+ Add** on the clock, details or calendar. Pick **Task** for an optional deadline or **Activity** for a time block. Tap the times for minute precision, or drag the ribbon to move the whole block. Select **Next day** for an overnight end.
 - Tap a colored arc to open its entry. Tap the dial for the complete agenda. The checkboxes and **Edit** actions work from both details and calendar.
-- Tap **AM** or **PM** to flip the schedule. The dial and digital time always show device time. Use the sun or moon to change the palette. My Day remembers your choice.
+- Tap **AM** or **PM** to flip the schedule. The opposite half-day shows its schedule with the hands hidden. **Now** keeps showing device time. Use the sun or moon to change the palette. My Day remembers your choice.
 - Open the three-dot menu on a card in **Day details** or **Calendar**. **Reschedule** moves the original, **Duplicate** opens an unchecked copy for review and **Delete** asks for confirmation. For an unfinished plan, choose **Reschedule** and tap **Tomorrow** to move it without retyping anything.
 - Tap **Undo** after deleting, editing, moving or changing completion. The most recent action is available for ten seconds, extended by your accessibility settings. After the message disappears there is no recovery bin.
 - **Plans are saved locally.** Reopen My Day and choose the same date to find saved tasks, activities, notes and completion. If a write fails, the editor keeps the draft and offers **Retry save**. Clearing storage or uninstalling removes local records. Automatic backup and device transfer are excluded. See the [storage guide](docs/persistence.md).
@@ -21,12 +21,18 @@ My Day is an offline Android planner under development. The [implementation plan
 
 ## Track a service business
 
-Open **Business** beside the clock. Confirm **Services only**, **KES** and **Africa/Nairobi**, or restore an existing ledger before setup. The business date follows that zone independently of the planner.
+Open **Business** beside the clock. Name your first business. Confirm **Services only**, **KES** and **Africa/Nairobi**, or restore an existing ledger before setup. The business date follows that zone independently of the planner.
 
 - Tap **+ Entry** for income or expenses. For a credit sale, choose **Partly received or unpaid**, enter the cash received, customer and optional due date. Record subsequent collections under **Debts**.
-- For monthly rent, choose **Expense** and **Spread across days**. It starts with the full month. Review or change the coverage dates before saving.
+- For a one-off bill, choose **Expense** and **Spread across days**. Review the coverage dates before saving. Use **Rent & loans** for recurring rent and avoid entering the same bill twice.
 - Tap **More types** for borrowing, lending, opening debts and owner transactions. Tap a dashboard total to see its breakdown. **History** searches across dates and keeps the correction trail.
 - Use **Backup** to export an encrypted business file. Keep the passphrase separately. Read the [business guide](docs/business.md) for restore rules, limitations and worked examples.
+
+## Manage businesses and scheduled costs
+
+Tap the current business name to switch ledgers, rename one or add another. The upgraded ledger starts as **My business**. Back up each business separately.
+
+Open **Rent & loans** to schedule monthly rent paid on the first or add a loan using an annual declining-balance rate. Review the daily set-aside, interest and expected final payment. Use **Record payment** after paying the lender. The [Phase 7 guide](docs/release.md) walks through a KES example and the release checks.
 
 ## Review a month
 
@@ -34,7 +40,7 @@ Open **Business → Month** for a month-to-date result, income and cost changes,
 
 Closing is an explicit review. **Keep all** is the default. Optional cleanup requires a matching encrypted backup and a separate confirmation for each month. Read the [monthly report and recovery guide](docs/months.md) before removing detail.
 
-The `myday-phase-6` tag preserves monthly reports and optional cleanup. The `myday-phase-5` tag preserves the daily business ledger. The `myday-phase-4` tag preserves the first habit tracker. The `myday-phase-3` tag preserves Day before Habits. The `myday-phase-2` tag keeps the first Room version available for comparison. The `myday-phase-1` tag preserves the previous in-memory planner. The [Phase 0 record](docs/phase-0.md) describes the recovered build. The `myday-phase-0` tag keeps the original launcher available for comparison.
+The `myday-phase-7` tag preserves the multi-business release candidate. The `myday-phase-6` tag preserves monthly reports and optional cleanup. The `myday-phase-5` tag preserves the daily business ledger. The `myday-phase-4` tag preserves the first habit tracker. The `myday-phase-3` tag preserves Day before Habits. The `myday-phase-2` tag keeps the first Room version available for comparison. The `myday-phase-1` tag preserves the previous in-memory planner. The [Phase 0 record](docs/phase-0.md) describes the recovered build. The `myday-phase-0` tag keeps the original launcher available for comparison.
 
 ## Build on a development machine
 
@@ -49,7 +55,7 @@ The project uses the Gradle 9.3.1 wrapper, Android Gradle Plugin 9.1.0 with buil
 
 Run the first command online to populate missing dependencies. To diagnose a suspected cache problem, point `GRADLE_USER_HOME` at a fresh directory outside the project for both commands. A successful offline build then confirms the required artifacts are available in that directory. Preserve the existing shared cache.
 
-The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. The JVM suite includes native-rendered Robolectric API 36 tests. Its first run needs the Android runtime from Maven Central in addition to Gradle's dependencies. The interaction tests use a dedicated test application and isolated files. On a disposable test device or emulator, run `./gradlew :app:connectedDebugAndroidTest` to exercise the shared interaction checks on Android. Reports are under `app/build/reports/`.
+The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. The JVM suite includes native-rendered Robolectric API 36 tests. The minimum-version check also launches the app on Robolectric API 26. The first run needs both Android runtimes from Maven Central in addition to Gradle's dependencies. The interaction tests use a dedicated test application and isolated files. On a disposable test device or emulator, run `./gradlew :app:connectedDebugAndroidTest` to exercise the shared interaction checks on Android. Reports are under `app/build/reports/`.
 
 ## Development conventions
 

@@ -27,6 +27,7 @@ import com.nyoike.myday.day.model.clockAngles
 import com.nyoike.myday.day.model.ScheduleArc
 import com.nyoike.myday.ui.theme.ClockColors
 import java.time.LocalDateTime
+import androidx.compose.ui.platform.testTag
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -42,6 +43,7 @@ import kotlin.math.sin
  * @param selectedId ID driving selection highlighting across all surfaces.
  * @param currentMinute Minute relative to the current period or null outside the live window.
  * @param liveMinute Instant for resolving activity markers across clock changes. Null in previews.
+ * @param showHands Omit the entire foreground, including its hub, on the opposite half-day.
  * @param compact Hides schedule tracks when the details panel needs a small inset clock.
  */
 @Composable
@@ -55,6 +57,7 @@ fun ClockFace(
     selectedId: String? = null,
     currentMinute: Int? = null,
     liveMinute: java.time.Instant? = null,
+    showHands: Boolean = true,
 ) {
     val ink = MaterialTheme.colorScheme.onBackground
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
@@ -130,7 +133,7 @@ fun ClockFace(
             }
         }) { }
         ScheduleTracks(arcs, selectedId, currentMinute, colors, compact, liveMinute)
-        Canvas(Modifier.fillMaxSize()) {
+        if (showHands) Canvas(Modifier.fillMaxSize().testTag("live-hands")) {
             val angles = now.value.toLocalTime().clockAngles()
             val radius = size.minDimension * proportion
             drawHands(radius, angles.hour, angles.minute, angles.second, ink, colors)

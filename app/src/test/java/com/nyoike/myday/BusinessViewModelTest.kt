@@ -56,6 +56,25 @@ private class BusinessFixture : BusinessRepository, LedgerFiles {
         return if (failRead) flow { throw IOException() } else book
     }
 
+    /** The fake exposes just the active fixture for the switcher. */
+    override fun profiles(): Flow<List<Business>> = book.map { listOfNotNull(it?.business) }
+
+    /** Only the real Room fixture exercises durable selection. */
+    override suspend fun select(id: String) = Unit
+
+    /** Apply a name change without posting a financial command. */
+    override suspend fun rename(expected: Business, name: String) {
+        book.value = book.value?.copy(business = expected.copy(name = name.trim()))
+    }
+
+    /** Hold generated charges for repository tests and expose just the saved instruction here. */
+    override suspend fun schedule(expected: Ledger, plan: CostPlan) {
+        book.value = expected.copy(plans = listOf(plan))
+    }
+
+    /** Installment settlement is covered using the transactional Room fixture. */
+    override suspend fun pay(expected: Ledger, installment: Installment) = Unit
+
     /** Publishes the confirmed profile for the currently attached controller. */
     override suspend fun create(business: Business) {
         book.value = Ledger(business)
@@ -261,5 +280,35 @@ class BusinessViewModelTest {
         vm.restore()
         assertEquals(current, store.book.value)
         assertNull(vm.uiState.value.transfer)
+    }
+
+    /** A reviewed loan survives recreation, while switching snapshots can never carry the draft into another book. */
+    @Test
+    fun reviewedLoanBelongsOnlyToItsOriginalBusiness() {
+        val store = BusinessFixture()
+        val saved = SavedStateHandle()
+        val first = model(store, saved)
+        first.navigate(true)
+        first.start()
+        first.page(BusinessPage.Costs)
+        first.beginCost(true)
+        first.changeCost(requireNotNull(first.uiState.value.cost).draft.copy(
+            label = "Equipment", amount = "10000", rate = "12", months = "4", payment = "3000"))
+        first.saveCost()
+        val draft = requireNotNull(first.uiState.value.cost)
+        assertEquals(10_000L, draft.preview!!.interest(1_000_000))
+        assertTrue(store.book.value!!.plans.isEmpty())
+        val recreated = model(store, SavedStateHandle(saved.keys().associateWith { saved.get<Any?>(it) }))
+        assertEquals(draft, recreated.uiState.value.cost)
+        recreated.closeCost()
+        assertTrue(recreated.uiState.value.cost!!.discard)
+        recreated.discardCost(false)
+        store.book.value = Ledger(SetupDraft(name = "Different").profile())
+        val active = recreated.uiState.value
+        assertNull(active.cost)
+        assertEquals(BusinessPage.Daily, active.page)
+        assertEquals("Different", active.ledger?.business?.name)
+        recreated.saveCost()
+        assertTrue(store.book.value!!.plans.isEmpty())
     }
 }

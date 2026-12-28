@@ -23,10 +23,22 @@ class PlannerInteractionTest {
     @get:Rule(order = 1)
     val screen = createAndroidComposeRule<MainActivity>()
 
-    /** Opens the current surface's Add action and fills only the required name. */
+    /**
+     * Set the title through the field's text semantics without focusing the keyboard.
+     * Task and track selection still use real taps, so the target must stay stationary
+     * between the device measuring its bounds and dispatching the touch.
+     */
     private fun startDraft(title: String) {
         screen.onNodeWithContentDescription("Add plan").performClick()
-        screen.onNodeWithTag("title").performTextInput(title)
+        val field = screen.onNodeWithTag("title")
+        field.performTextReplacement(title)
+        field.assertTextContains(title)
+    }
+
+    /** Tap the visible radio button and verify the mode before checking its dependent controls. */
+    private fun chooseTask() {
+        screen.onNodeWithText("Task").performScrollTo().assertIsDisplayed().performClick().assertIsSelected()
+        screen.onNodeWithTag("ribbon").assertDoesNotExist()
     }
 
     /** Confirms a real save, preserving the editor exit animation in the test path. */
@@ -81,9 +93,10 @@ class PlannerInteractionTest {
     fun anytimeTaskAndDraftSurviveActivityRecreation() {
         screen.onNodeWithContentDescription("Day details,", substring = true).performClick()
         startDraft("Order supplies")
-        screen.onNodeWithText("Task").performClick()
-        screen.onNodeWithTag("ribbon").assertDoesNotExist()
+        chooseTask()
         screen.activityRule.scenario.recreate()
+        screen.onNodeWithText("Task").assertIsSelected()
+        screen.onNodeWithTag("ribbon").assertDoesNotExist()
         screen.onNodeWithTag("title").assertTextContains("Order supplies")
         submit()
         screen.onNodeWithText("Anytime").assertIsDisplayed()
@@ -110,18 +123,22 @@ class PlannerInteractionTest {
         screen.onNodeWithText("No plans yet").assertIsDisplayed()
     }
 
-    /** Accessibility progress and physical dragging both change the quarter-hour block. */
+    /**
+     * Check accessibility progress and a real swipe on the same quarter-hour block.
+     * Enter the title afterwards so keyboard insets cannot move the ribbon mid-gesture.
+     */
     @Test
     fun movingTheRibbonAcrossMidnightKeepsTheDuration() {
-        startDraft("Late work")
+        screen.onNodeWithContentDescription("Add plan").performClick()
         val ribbon = screen.onNodeWithTag("ribbon")
         ribbon.performScrollTo()
         ribbon.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(95f) }
         screen.onNodeWithText("Next day").assertIsOn()
         screen.onNodeWithText("Duration  ·  1 h 30 min").assertExists()
-        ribbon.performTouchInput { swipeUp() }
+        ribbon.performScrollTo().assertIsDisplayed().performTouchInput { swipeUp() }
         screen.onNodeWithText("Next day").assertIsOff()
         screen.onNodeWithText("Duration  ·  1 h 30 min").assertExists()
+        screen.onNodeWithTag("title").performScrollTo().performTextInput("Late work")
         submit()
         screen.onNodeWithContentDescription("Focus, Late work", useUnmergedTree = true).assertExists()
     }
@@ -133,7 +150,7 @@ class PlannerInteractionTest {
     @Test
     fun directPickersAndTaskDeadline() {
         startDraft("Check delivery")
-        screen.onNodeWithText("Task").performClick()
+        chooseTask()
         screen.onNodeWithTag("plan-date").performClick()
         screen.onNodeWithText("Set date").performClick()
         screen.onNodeWithText("Due time").performClick()

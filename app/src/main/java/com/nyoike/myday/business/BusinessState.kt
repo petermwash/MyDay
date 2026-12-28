@@ -18,6 +18,8 @@ enum class BusinessPage(val label: String) {
     Debts("Debts"),
     /** All retained events, including voids, searchable across dates. */
     History("History"),
+    /** Monthly rent, declining-balance loans and their scheduled payments. */
+    Costs("Rent & loans"),
 }
 
 /**
@@ -70,6 +72,20 @@ data class BusinessEditorState(
 ) : Serializable
 
 /**
+ * A saved, business-scoped recurring instruction form. Confirmation uses the same
+ * parsed terms shown during review. A failed command preserves every field.
+ * @property initial Opening draft for the discard comparison.
+ * @property draft Current input, including incomplete decimal strings.
+ * @property preview Terms awaiting explicit confirmation, absent while editing.
+ * @property discard Whether the user is deciding to discard the edited fields.
+ * @property error Validation or storage failure announced within the sheet.
+ */
+data class CostEditor(
+    val initial: CostDraft, val draft: CostDraft = initial, val preview: CostPlan? = null,
+    val discard: Boolean = false, val error: String? = null,
+) : Serializable
+
+/**
  * Temporary document session. Neither credentials nor decrypted history are put in saved state.
  * @property uri Document selected by Android's system picker.
  * @property restore True for an existing encrypted document, false for a new backup.
@@ -96,7 +112,11 @@ data class CleanupRequest(val period: YearMonth, val revision: Long, val keep: I
  * @property open Whether the Business destination is active.
  * @property today Real current date in the configured zone.
  * @property pinned Null follows business midnight, otherwise holds a chosen civil day.
- * @property setup Unconfirmed first-use settings.
+ * @property setup Unconfirmed settings for a first or additional business.
+ * @property profiles Lightweight switcher list without other businesses’ transactions.
+ * @property adding Show setup over the selected ledger without discarding its data.
+ * @property cost Current rent or debt editor, scoped to the active business.
+ * @property targets Installments for the selected month, computed off the UI thread.
  * @property ledger Consistent repository emission, null before setup.
  * @property report Daily components and closing balances matching the current date.
  * @property month Selected monthly report and comparison, absent while projecting or outside Month.
@@ -113,6 +133,8 @@ data class CleanupRequest(val period: YearMonth, val revision: Long, val keep: I
  */
 data class BusinessState(
     val open: Boolean = false, val today: LocalDate, val pinned: LocalDate? = null,
+    val profiles: List<Business> = emptyList(), val adding: Boolean = false,
+    val cost: CostEditor? = null, val targets: List<Installment> = emptyList(),
     val setup: SetupDraft = SetupDraft(), val ledger: Ledger? = null, val report: DailyReport? = null,
     val month: MonthView? = null, val monthFailed: Boolean = false,
     val page: BusinessPage = BusinessPage.Daily, val filter: Breakdown = Breakdown.All,

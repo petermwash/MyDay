@@ -107,6 +107,12 @@ internal fun MonthPanel(
             Text("Estimate based on recorded entries.", style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant)
         }
+        if (state.targets.isNotEmpty()) {
+            ReportSection("Repayment targets") {
+                state.targets.forEach { ReportValue(it.plan.label, money(it.target)) }
+                Text("Full-month payments include principal. Only interest enters costs.", color = colors.onSurfaceVariant)
+            }
+        }
         if (report.active > 0) {
             ReportSection("Performance") {
                 ReportValue("Days with activity", "${report.active} of ${report.days}")
@@ -175,10 +181,10 @@ internal fun MonthPanel(
 
 /** Rounded theme surface with one heading and flexible, vertically spaced content. */
 @Composable
-private fun ReportSection(title: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun ReportSection(title: String, content: @Composable ColumnScope.() -> Unit) {
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+            Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             content()
         }
@@ -187,7 +193,7 @@ private fun ReportSection(title: String, content: @Composable ColumnScope.() -> 
 
 /** Allows the amount to move to its own line at high text scales or for long currency values. */
 @Composable
-private fun ReportValue(label: String, amount: String) {
+internal fun ReportValue(label: String, amount: String) {
     FlowRow(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
         horizontalArrangement = Arrangement.SpaceBetween) {
         Text(label, Modifier.padding(end = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)

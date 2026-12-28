@@ -49,9 +49,15 @@ class BusinessInteractionTest {
         screen.onNodeWithTag("entry-note").performTextReplacement(description)
     }
 
-    /** Waits for the acknowledged save and retained sheet's reverse animation to finish. */
-    private fun post() {
-        screen.onNodeWithTag("post-entry").performClick()
+    /**
+     * Wait for the acknowledged save and the retained sheet's reverse exit. The
+     * correction path also exercises the accessibility click action as the IME
+     * reopens and the removed validation message changes the button's position.
+     */
+    private fun post(accessible: Boolean = false) {
+        val button = screen.onNodeWithTag("post-entry").assertIsEnabled()
+        if (accessible) button.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        else button.performClick()
         screen.waitUntil(15_000) { screen.onAllNodesWithTag("post-entry").fetchSemanticsNodes().isEmpty() }
         screen.waitForIdle()
     }
@@ -90,7 +96,9 @@ class BusinessInteractionTest {
             screen.onNodeWithTag("post-entry").performClick()
             await("Payment exceeds the outstanding balance.")
             screen.onNodeWithTag("entry-amount").performTextReplacement("2000")
-            post()
+            screen.onNodeWithTag("entry-amount").assertTextContains("2000")
+            screen.onNodeWithText("Payment exceeds the outstanding balance.").assertDoesNotExist()
+            post(accessible = true)
             await("KES 5,000.00")
             screen.onAllNodesWithText("KES 3,800.00").assertCountEquals(2)
             screen.onNodeWithText("Debts").performClick()
@@ -191,6 +199,71 @@ class BusinessInteractionTest {
             }
             org.junit.Assert.assertEquals(listOf(revenue, fare), saved.entries)
             org.junit.Assert.assertFalse(saved.months.single().closed)
+        }
+    }
+
+    /**
+     * Navigate through semantic controls, confirm a rent charge, create a separate
+     * service business and switch back after Activity recreation. Check the selected
+     * business never exposes the other's cost on the daily surface.
+     */
+    @Test
+    fun rentAndSelectionSurviveSwitchAndRecreation() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            setup()
+            screen.onNodeWithText("Rent & loans").performClick()
+            await("Add rent")
+            screen.onNodeWithText("Add rent").performScrollTo().performClick()
+            screen.onNodeWithTag("cost-name").performTextReplacement("Workshop")
+            screen.onNodeWithTag("cost-amount").performTextReplacement("31000")
+            screen.onNodeWithTag("cost-confirm").performScrollTo().performClick()
+            await("Save schedule")
+            screen.onNodeWithTag("cost-confirm").performScrollTo().performClick()
+            await("Schedule saved")
+            screen.onNodeWithText("Dismiss").performClick()
+            screen.onNodeWithTag("switch-business").performClick()
+            screen.onNodeWithText("Add business").performScrollTo().performClick()
+            await("Start ledger")
+            screen.onNodeWithTag("business-name").performTextReplacement("Studio")
+            screen.onNodeWithText("Start ledger").performScrollTo().performClick()
+            await("No entries")
+            scenario.recreate()
+            await("Studio")
+            screen.onNodeWithText("Loss").assertDoesNotExist()
+            screen.onNodeWithTag("switch-business").performClick()
+            screen.onNodeWithText("My business").performClick()
+            await("Loss")
+            screen.onNodeWithTag("switch-business").assertTextContains("My business")
+        }
+    }
+
+    /** Confirm spoken labels, two-step review, draft restoration and a real two-leg settlement in the UI. */
+    @Test
+    fun loanEditorRetainsFieldsAndConfirmsPayment() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            setup()
+            screen.onNodeWithText("Rent & loans").performClick()
+            await("Add loan")
+            screen.onNodeWithText("Add loan").performScrollTo().performClick()
+            screen.onNodeWithTag("cost-name").performTextReplacement("Tools")
+            screen.onNodeWithTag("cost-amount").performTextReplacement("10000")
+            screen.onNodeWithTag("cost-rate").performScrollTo().performTextReplacement("12")
+            screen.onNodeWithTag("cost-months").performScrollTo().performTextReplacement("4")
+            screen.onNodeWithTag("cost-payment").performScrollTo().performTextReplacement("3000")
+            scenario.recreate()
+            await("Existing loan")
+            screen.onNodeWithTag("cost-name").assertTextContains("Tools")
+            screen.onNodeWithTag("cost-confirm").performScrollTo().performClick()
+            await("First interest bill")
+            screen.onNodeWithText("KES 100.00").assertExists()
+            screen.onNodeWithTag("cost-confirm").performScrollTo().performClick()
+            await("Schedule saved")
+            screen.onNodeWithText("Dismiss").performClick()
+            screen.onNodeWithContentDescription("Pay installment for Tools").performScrollTo().performClick()
+            screen.onNodeWithText("Confirm payment").performClick()
+            await("Payment recorded")
+            screen.onNodeWithText("Dismiss").performClick()
+            screen.onNodeWithText("This month’s target is met.").performScrollTo().assertIsDisplayed()
         }
     }
 }

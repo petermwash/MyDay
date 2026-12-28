@@ -31,13 +31,20 @@ class PlanActionsTest {
         screen.onNodeWithTag("title").performTextInput("Invoice")
         screen.onNodeWithTag("save").performClick()
         awaitText("Anytime")
+        // The committed agenda may already be visible behind the editor's reverse slide.
+        screen.waitUntil(10_000) { screen.onAllNodesWithTag("title").fetchSemanticsNodes().isEmpty() }
         screen.waitForIdle()
     }
 
-    /** Activates a named action on the original card, even if its copy is selected. */
+    /**
+     * Activate the menu using its accessible action. Wait for the popup's separate
+     * window to publish its nodes before tapping the requested item on the device.
+     */
     private fun action(label: String) {
-        screen.onNodeWithContentDescription("More actions for Invoice").performScrollTo().performClick()
-        screen.onNodeWithText(label).performClick()
+        screen.onNodeWithContentDescription("More actions for Invoice").performScrollTo()
+            .assertIsDisplayed().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        awaitText(label)
+        screen.onNodeWithText(label).assertIsDisplayed().performClick()
     }
 
     /** Cancellation keeps the card. Confirmation removes the record and undo restores its identity. */

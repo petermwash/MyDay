@@ -35,6 +35,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -64,20 +65,22 @@ import kotlinx.coroutines.launch
  * resume picks up time-zone changes and clock corrections without replaying missed ticks.
  *
  * @param clock Injectable instant source shared by hands, labels and real-time highlighting.
+ * @param selectedMorning Explicit face, or null to follow local noon and midnight.
  * @param showHands Whether the dial is unobscured. Hidden hands only need minute boundaries.
  * @return A stable state holder. The parent reads only its rounded minute and the
  * foreground canvas reads the full value to avoid recomposing the screen every second.
  */
 @Composable
-fun rememberLocalTime(clock: Clock = Clock.systemUTC(), showHands: Boolean = true): State<ZonedDateTime> {
+fun rememberLocalTime(clock: Clock = Clock.systemUTC(), showHands: Boolean = true, selectedMorning: Boolean? = null): State<ZonedDateTime> {
     val owner = LocalLifecycleOwner.current
-    return produceState(clock.instant().atZone(ZoneId.systemDefault()), owner, clock, showHands) {
+    return produceState(clock.instant().atZone(ZoneId.systemDefault()), owner, clock, showHands, selectedMorning) {
         owner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (isActive) {
                 // Re-read the device zone rather than pinning it at Activity creation.
                 val sample = clock.instant()
                 value = sample.atZone(ZoneId.systemDefault())
-                val tick = if (showHands) 1000L else 60_000L
+                val live = selectedMorning == null || selectedMorning == (value.hour < 12)
+                val tick = if (showHands && live) 1000L else 60_000L
                 delay(tick - Math.floorMod(sample.toEpochMilli(), tick))
             }
         }
@@ -200,7 +203,7 @@ fun DayScreen(
                     val inset = if (wide) this.maxWidth * 0.24f else this.maxHeight * 0.26f
                     val displacement = with(androidx.compose.ui.platform.LocalDensity.current) { inset.toPx() }
                     FlippingClock(
-                        now, colors, morning, time, details, detailsOpen, wide, displacement,
+                        now, colors, morning, minute.hour < 12, time, details, detailsOpen, wide, displacement,
                         am, pm, currentMinute, state.selectedId, liveMinute,
                         moveDay = { chooseDate(selected.plusDays(it)) },
                         select = { select(it, selected) },
@@ -284,6 +287,7 @@ internal fun Modifier.blockWhen(blocked: Boolean): Modifier =
  * Mirroring the back plane keeps numerals legible past ninety degrees.
  *
  * @param now Live clock state read only by the hands.
+ * @param liveMorning Device half-day, compared to the visible side at the 90-degree crossing.
  * @param colors Selected palette.
  * @param morning The schedule period the user wants to see.
  * @param time Accessible minute-precision time, avoiding second-by-second announcements.
@@ -303,7 +307,7 @@ internal fun Modifier.blockWhen(blocked: Boolean): Modifier =
  */
 @Composable
 private fun FlippingClock(
-    now: State<LocalDateTime>, colors: ClockColors, morning: Boolean, time: String,
+    now: State<LocalDateTime>, colors: ClockColors, morning: Boolean, liveMorning: Boolean, time: String,
     details: Float, compact: Boolean, wide: Boolean, displacement: Float,
     am: List<ScheduleArc>, pm: List<ScheduleArc>, currentMinute: Int?, selectedId: String?, liveMinute: Instant?,
     moveDay: (Long) -> Unit, select: (String) -> Unit, onClick: () -> Unit,
@@ -333,6 +337,7 @@ private fun FlippingClock(
     }
     val front by remember { derivedStateOf { turn.value <= 90f } }
     val visible = if (front) am else pm
+    val live = front == liveMorning
     val tap by rememberUpdatedState(onClick)
     val choose by rememberUpdatedState(select)
     ClockFace(
@@ -371,13 +376,14 @@ private fun FlippingClock(
             }
         }.semantics(mergeDescendants = true) {
             role = Role.Button
+            stateDescription = if (live) "Live clock" else if (front) "AM schedule only" else "PM schedule only"
             contentDescription = if (compact) "Close details, $time" else "Day details, $time"
             onClick {
                 tap()
                 true
             }
         },
-        compact = compact, arcs = visible, selectedId = selectedId,
+        compact = compact, arcs = visible, selectedId = selectedId, showHands = live,
         liveMinute = liveMinute,
         currentMinute = currentMinute?.takeIf { (it < 720) == front }?.rem(720),
     )

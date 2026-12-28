@@ -64,6 +64,9 @@ internal object LedgerBackup {
     /** Version two appends monthly records inside the authenticated body. Version one stays readable. */
     private const val MONTH_HEADER = 0x4D444202
 
+    /** Version three adds one business name and its recurring terms inside the authenticated envelope. */
+    private const val PLAN_HEADER = 0x4D444203
+
     /** Bound memory before decryption or allocation from provider-supplied lengths. */
     private const val MAX_BYTES = 16 * 1024 * 1024
 
@@ -154,7 +157,11 @@ internal object LedgerBackup {
     fun encode(ledger: Ledger, password: CharArray): ByteArray {
         ensure(password.size >= 12, "Use a passphrase with at least 12 characters.")
         val totals = totals(ledger)
-        val header = if (ledger.months.isEmpty()) HEADER else MONTH_HEADER
+        val header = when {
+            ledger.business.name != "My business" || ledger.plans.isNotEmpty() -> PLAN_HEADER
+            ledger.months.isEmpty() -> HEADER
+            else -> MONTH_HEADER
+        }
         val raw = ByteArrayOutputStream()
         DataOutputStream(raw).use { out ->
             with(ledger.business) {
@@ -169,12 +176,27 @@ internal object LedgerBackup {
                 ensure(raw.size() < MAX_BYTES - 128, "Ledger exceeds this backup format’s size limit.")
             }
             totals.forEach(out::writeLong)
-            if (header == MONTH_HEADER) {
+            if (header != HEADER) {
                 out.writeInt(ledger.months.size)
                 for (record in ledger.months) {
                     val snapshot = MonthCodec.encode(record)
                     out.writeInt(snapshot.size)
                     out.write(snapshot)
+                    ensure(raw.size() <= MAX_BYTES - 16, "Ledger exceeds this backup format’s size limit.")
+                }
+            }
+            if (header == PLAN_HEADER) {
+                out.writeUTF(ledger.business.name)
+                out.writeInt(ledger.plans.size)
+                for (plan in ledger.plans) {
+                    out.writeUTF(plan.id)
+                    out.writeUTF(plan.label)
+                    out.writeUTF(plan.first.toString())
+                    out.writeLong(plan.amount)
+                    out.writeInt(plan.rate)
+                    out.writeInt(plan.term)
+                    out.writeLong(plan.payment)
+                    out.writeUTF(plan.stop?.toString().orEmpty())
                     ensure(raw.size() <= MAX_BYTES - 16, "Ledger exceeds this backup format’s size limit.")
                 }
             }
@@ -200,7 +222,7 @@ internal object LedgerBackup {
     fun decode(input: InputStream, password: CharArray): Ledger {
         val source = DataInputStream(input)
         val header = source.readInt()
-        require(header == HEADER || header == MONTH_HEADER)
+        require(header in HEADER..PLAN_HEADER)
         val salt = ByteArray(16).also { source.readFully(it) }
         val nonce = ByteArray(12).also { source.readFully(it) }
         val encrypted = ByteArrayOutputStream()
@@ -234,8 +256,18 @@ internal object LedgerBackup {
                     MonthCodec.decode(ByteArray(length).also { data.readFully(it) })
                 }
             }
+            val profile = if (header == PLAN_HEADER) business.copy(name = data.readUTF()) else business
+            val plans = if (header == PLAN_HEADER) {
+                val size = data.readInt()
+                require(size in 0..(data.available() / 60))
+                List(size) {
+                    CostPlan(data.readUTF(), data.readUTF(), java.time.YearMonth.parse(data.readUTF()),
+                        data.readLong(), data.readInt(), data.readInt(), data.readLong(),
+                        data.readUTF().takeIf { it.isNotEmpty() }?.let { java.time.YearMonth.parse(it) })
+                }
+            } else emptyList()
             require(data.read() == -1)
-            return base.copy(months = months).also { it.validateHistory() }
+            return base.copy(business = profile, months = months, plans = plans).also { it.validateHistory() }
         } finally {
             plain.fill(0)
         }

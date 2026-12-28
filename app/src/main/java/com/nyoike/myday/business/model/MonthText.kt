@@ -28,7 +28,7 @@ internal fun MonthView.comparison(live: Boolean): String = when {
 internal fun MonthView.readable(business: Business): String = buildString {
     val money = business::format
     val current = report
-    appendLine("My Day · ${current.title} · ${business.currency} · ${business.zone}")
+    appendLine("My Day · ${business.name} · ${current.title} · ${business.currency} · ${business.zone}")
     appendLine("Through ${current.period.atDay(current.days)} · " +
         (record?.let { (if (it.closed) "Closed" else "Provisional") + " · revision ${it.revision}" } ?: "Unreviewed"))
     appendLine("Estimated result · ${current.result.label}" +

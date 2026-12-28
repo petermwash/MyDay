@@ -24,13 +24,16 @@ internal fun ensure(valid: Boolean, message: String) {
  * @property id Stable ledger identity used to detect unrelated or divergent backups.
  * @property currency Uppercase ISO code with a defined number of fraction digits.
  * @property zone Business time zone, independent of Day's device-local clock.
+ * @property name User-facing business name, independent of the permanent identity.
  * @property stock Enables inventory purchases, opening stock and product sales at recorded cost.
  */
-data class Business(val id: String, val currency: String, val zone: String, val stock: Boolean) : Serializable {
+data class Business(val id: String, val currency: String, val zone: String, val stock: Boolean, val name: String = "My business") : Serializable {
     /** Fixed precision of this ledger. Reject unpriced units such as the ISO placeholder XXX. */
     val digits: Int = runCatching { Currency.getInstance(currency).defaultFractionDigits }.getOrDefault(-1)
 
     init {
+        ensure(name.isNotBlank() && name.length <= 60 && name == name.trim() && name.none { it.isISOControl() },
+            "Enter a business name up to 60 characters.")
         ensure(id.isNotBlank() && id.length <= 64, "Invalid business identity.")
         ensure(digits in 0..4, "Enter a valid three-letter currency code.")
         ensure(zone.length <= 80 && runCatching { ZoneId.of(zone) }.isSuccess, "Choose a valid time zone.")
@@ -99,16 +102,16 @@ enum class EntryType(val code: String, val label: String) {
     Void("void", "Void");
 
     /** True for events where the user can split consideration between cash and credit. */
-    val split: Boolean get() = this in setOf(Income, Expense, Product, Stock, Refund)
+    val split: Boolean get() = this == Income || this == Expense || this == Product || this == Stock || this == Refund
 
     /** Principal originates with a named counterparty, including an existing debt at setup. */
-    val principal: Boolean get() = this in setOf(Borrow, Lend, Receivable, Payable)
+    val principal: Boolean get() = this == Borrow || this == Lend || this == Receivable || this == Payable
 
     /** Distinguishes a customer's or borrower's balance from a payment the business must make. */
-    val incomingDebt: Boolean get() = this in setOf(Income, Product, Lend, Receivable)
+    val incomingDebt: Boolean get() = this == Income || this == Product || this == Lend || this == Receivable
 
     /** Restricts stock-specific actions to businesses using the inventory cost ledger. */
-    val inventory: Boolean get() = this in setOf(Stock, Product, StockStart)
+    val inventory: Boolean get() = this == Stock || this == Product || this == StockStart
 
     /** True when an existing source is mandatory. These never appear in the new-entry picker. */
     val linked: Boolean get() = this == Settlement || this == Refund || this == Void
@@ -168,7 +171,7 @@ data class Entry(
         if (on !in first..last) return 0
         val days = last.toEpochDay() - first.toEpochDay() + 1
         val index = on.toEpochDay() - first.toEpochDay()
-        return amount / days + if (index < amount % days) 1L else 0L
+        return share(amount, days, index)
     }
 
     /** Performs independent field checks before the replay evaluates cross-entry constraints. */
@@ -196,16 +199,39 @@ data class Entry(
  * An ordered snapshot of committed facts. Append order resolves ties on the same civil day.
  * @property business Currency, business clock and stock settings.
  * @property entries Insertion order, retained for link validation and backup reconciliation.
+ * @property plans Recurring instructions in stable identity order, scoped to this ledger.
  * @property months Completed reports in calendar order, including reviewed and cleaned periods.
  */
 data class Ledger(
     val business: Business, val entries: List<Entry> = emptyList(), val months: List<MonthRecord> = emptyList(),
-)
+    val plans: List<CostPlan> = emptyList(),
+) {
+    /** Validate references once per immutable snapshot. A copy after any posting builds its own index. */
+    internal val voids: Set<String> by lazy { cancellations() }
+
+    /** Stable civil-date order reused by daily projections and monthly reconciliation passes. */
+    internal val timeline: List<Entry> by lazy { entries.sortedBy { it.date } }
+}
 
 /** Shared contract for the production Room adapter and deterministic ViewModel tests. */
 interface BusinessRepository {
-    /** Watches the one business and its entries in a consistent read. Null means setup is still needed. */
+    /** Watches only the selected business and its entries in a consistent read. Null means setup is still needed. */
     fun observe(): Flow<Ledger?>
+
+    /** Streams lightweight profiles for switching without reading other businesses’ transactions. */
+    fun profiles(): Flow<List<Business>>
+
+    /** Persist selection by identity. The selected profile and its rows change atomically. */
+    suspend fun select(id: String)
+
+    /** Rename without changing historical identity, currency, time zone or entries. */
+    suspend fun rename(expected: Business, name: String)
+
+    /** Save a reviewed instruction or stop it prospectively, generating due bills in the same transaction. */
+    suspend fun schedule(expected: Ledger, plan: CostPlan)
+
+    /** Submit the remaining installment legs against exactly the reviewed opening and payments. */
+    suspend fun pay(expected: Ledger, installment: Installment)
 
     /** Initializes an empty ledger. Repeating the same setup is harmless. */
     suspend fun create(business: Business)

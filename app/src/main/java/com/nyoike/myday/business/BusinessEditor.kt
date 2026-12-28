@@ -134,8 +134,13 @@ internal fun EntrySheet(
                         }
                     }
                     if (kind.principal || kind == EntryType.Settlement) {
-                        Text("Principal only. Record interest and fees as separate income or expenses.",
-                            style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                        val reminder = when {
+                            kind.principal -> "Principal only. Use Rent & loans to set up a new repayment schedule."
+                            original?.type == EntryType.Expense -> "Paying this bill changes cash and the amount owed. Its cost was recorded separately."
+                            original?.type?.principal == true -> "This payment reduces principal. Pay any scheduled interest bill separately."
+                            else -> "This payment changes cash and the outstanding balance. The original transaction remains recorded."
+                        }
+                        Text(reminder, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                     }
                 }
             }

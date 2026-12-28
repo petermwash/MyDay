@@ -63,6 +63,8 @@ internal fun Ledger.reviewChange(period: YearMonth, close: Boolean, today: Local
     ensure(period < YearMonth.from(today) && close != saved.closed && saved.receipt == null,
         "Restore any removed details first and check the review status.")
     if (close) {
+        ensure(missingBills(period.atEndOfMonth()).isEmpty(),
+            "Scheduled charges are pending. Refresh reports before closing.")
         ensure(saved.report.active > 0, "There are no recorded days to review.")
         verifyMonth(saved.report)
     } else {
@@ -100,7 +102,7 @@ internal data class ImportChange(val additions: List<Entry>, val records: List<M
 internal fun Ledger?.restoreChange(incoming: Ledger): ImportChange {
     incoming.validateHistory()
     if (this == null) return ImportChange(incoming.entries, incoming.months)
-    ensure(business == incoming.business, "This backup belongs to another business.")
+    ensure(business.copy(name = incoming.business.name) == incoming.business, "This backup belongs to another business.")
     val additions = mutableListOf<Entry>()
     val recovered = mutableListOf<MonthRecord>()
     for (saved in months) {
@@ -119,13 +121,15 @@ internal fun Ledger?.restoreChange(incoming: Ledger): ImportChange {
         recovered.forEach { updated.verifyMonth(it.report) }
         return ImportChange(additions, recovered)
     }
+    ensure(plans.all { old -> incoming.plans.any { it == old || old.stop == null && it.copy(stop = null) == old } },
+        "This backup conflicts with the current rent or loan settings.")
     ensure(entries == incoming.entries.take(entries.size), "This backup differs from local history. Nothing was replaced.")
     val suffix = incoming.entries.drop(entries.size)
     suffix.forEach(::checkUnlocked)
     val newReports = incoming.months.filter { record(it.period) == null }
     ensure(incoming.months.none { it.receipt != null && record(it.period)?.let { old -> old != it } == true },
         "This backup would replace local detail. Nothing was changed.")
-    val candidate = copy(entries = incoming.entries, months = (months + newReports).sortedBy { it.period })
+    val candidate = copy(entries = incoming.entries, plans = incoming.plans, months = (months + newReports).sortedBy { it.period })
     candidate.validateHistory()
     return ImportChange(suffix, newReports)
 }

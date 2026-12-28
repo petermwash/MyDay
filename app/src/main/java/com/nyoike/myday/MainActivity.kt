@@ -107,6 +107,7 @@ class MainActivity : ComponentActivity() {
                 else -> Destination.Day
             }
             val sample = rememberLocalTime(
+                selectedMorning = state.morning,
                 showHands = destination == Destination.Day && tracker.adjustment == null &&
                     state.surface != DaySurface.Calendar && session == null && state.deleting == null,
             )

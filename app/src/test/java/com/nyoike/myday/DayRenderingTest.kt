@@ -7,6 +7,8 @@ import androidx.compose.foundation.background
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.dp
 import androidx.activity.ComponentActivity
 import androidx.core.view.drawToBitmap
 import androidx.compose.ui.test.*
@@ -190,9 +192,17 @@ class DayRenderingTest {
         screen.onNodeWithContentDescription("Rest, Walk", substring = true, useUnmergedTree = true).assertExists()
         screen.onNodeWithText("AM").performClick()
         screen.onNodeWithText("PM").assertIsDisplayed()
+        screen.onNodeWithTag("live-hands", useUnmergedTree = true).assertDoesNotExist()
+        capture("opposite-pm")
         screen.onNodeWithContentDescription("Rest, Walk", substring = true, useUnmergedTree = true).assertDoesNotExist()
         screen.onNodeWithContentDescription("Collaboration, Review", useUnmergedTree = true).assertExists()
         screen.onNodeWithContentDescription("Day details, 10:09", substring = true).assertIsDisplayed()
+        screen.runOnIdle { time.value = now.withHour(12) }
+        screen.onNodeWithTag("live-hands", useUnmergedTree = true).assertExists()
+        screen.onNodeWithText("PM").performClick()
+        screen.onNodeWithTag("live-hands", useUnmergedTree = true).assertDoesNotExist()
+        screen.runOnIdle { time.value = now.plusDays(1).withHour(0) }
+        screen.onNodeWithTag("live-hands", useUnmergedTree = true).assertExists()
     }
 
     /** On a tablet, the inset clock and the selected row must occupy separate horizontal regions. */
@@ -482,5 +492,80 @@ class DayRenderingTest {
         capture("month-large")
         screen.onNodeWithText("Save text report").performScrollTo().assertIsDisplayed()
         screen.onNodeWithText("Review and close").assertDoesNotExist()
+    }
+
+    /** Deterministic loan card containing both interest and the full payment on a leap date. */
+    private fun commitmentState(): BusinessState {
+        val period = java.time.YearMonth.from(now)
+        val profile = SetupDraft(name = "Studio").profile()
+        val terms = CostDraft(true, period, label = "Equipment", amount = "10000",
+            rate = "12", months = "4", payment = "3000").plan(profile)
+        val empty = Ledger(profile, plans = listOf(terms))
+        val ledger = empty.copy(entries = empty.missingBills(now.toLocalDate()))
+        return BusinessState(open = true, today = now.toLocalDate(), ledger = ledger, profiles = listOf(profile),
+            page = BusinessPage.Costs, targets = ledger.installments(period), report = ledger.report(now.toLocalDate()))
+    }
+
+    /** Check primary controls for a usable hit area and inspect the card in both original palettes. */
+    @Test
+    fun scheduledPaymentHasNamedActionsAndFullSizeTargets() {
+        val state = commitmentState()
+        val dark = mutableStateOf(false)
+        screen.setContent { MyDayTheme(dark.value) {
+            BusinessScreen(state, dark.value, BusinessActions()) { dark.value = it }
+        } }
+        screen.onNodeWithTag("switch-business").assertHasClickAction().assertHeightIsAtLeast(48.dp)
+        screen.onNodeWithText("Add rent").assertHasClickAction().assertHeightIsAtLeast(48.dp)
+        screen.onNodeWithText("Add loan").assertHasClickAction().assertHeightIsAtLeast(48.dp)
+        capture("commitments")
+        screen.onNodeWithContentDescription("Use dark theme").performClick()
+        val payment = "Pay installment for Equipment"
+        screen.onNodeWithTag("business-scroll").performScrollToNode(hasContentDescription(payment))
+        screen.onNodeWithContentDescription(payment).assertHasClickAction().assertHeightIsAtLeast(48.dp)
+        capture("commitments-dark")
+        screen.onNodeWithContentDescription(payment).performClick()
+        screen.onNodeWithText("Confirm payment").assertHasClickAction()
+        screen.onNodeWithText("Cancel").performClick()
+    }
+
+    /** Verify scroll reachability at the narrowest tested width and twice the normal font scale. */
+    @Test
+    @Config(qualifiers = "w320dp-h740dp-normal-mdpi", fontScale = 2f)
+    fun accessibleCommitmentControls() {
+        val state = commitmentState()
+        screen.setContent { MyDayTheme(false) { BusinessScreen(state, false, BusinessActions()) {} } }
+        screen.onNodeWithTag("business-scroll").performScrollToNode(hasText("Add loan"))
+        screen.onNodeWithText("Add loan").performScrollTo().assertIsDisplayed()
+        screen.onNodeWithTag("business-scroll").performScrollToNode(hasContentDescription("Pay installment for Equipment"))
+        screen.onNodeWithContentDescription("Pay installment for Equipment").performScrollTo().assertIsDisplayed()
+        capture("commitments-large")
+    }
+
+    /** Require at least 4.5 to 1 contrast for ordinary readable text on both primary and secondary surfaces. */
+    @Test
+    fun materialTextContrast() {
+        val night = mutableStateOf(false)
+        val checked = mutableSetOf<Boolean>()
+        screen.setContent {
+            MyDayTheme(night.value) {
+                val colors = MaterialTheme.colorScheme
+                val dark = night.value
+                SideEffect {
+                    for ((text, background) in listOf(colors.onSurface to colors.surface,
+                        colors.onSurfaceVariant to colors.surface, colors.onBackground to colors.background,
+                        colors.onSurfaceVariant to colors.background, colors.primary to colors.surface,
+                        colors.primary to colors.background, colors.onPrimary to colors.primary,
+                        colors.error to colors.surface)) {
+                        val a = text.luminance()
+                        val b = background.luminance()
+                        val ratio = (maxOf(a, b) + 0.05f) / (minOf(a, b) + 0.05f)
+                        assertTrue("Contrast $ratio for $text over $background", ratio >= 4.5f)
+                    }
+                    checked += dark
+                }
+            }
+        }
+        screen.runOnIdle { night.value = true }
+        screen.runOnIdle { assertTrue(checked.size == 2) }
     }
 }

@@ -73,9 +73,10 @@ internal fun BusinessScreen(state: BusinessState, dark: Boolean, actions: Busine
         Canvas(Modifier.fillMaxSize()) { drawCircle(Paper, hypot(size.width, size.height) * daylight, origin) }
         Column(Modifier.safeDrawingPadding().widthIn(max = 680.dp).fillMaxSize().padding(vertical = 6.dp)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = actions.exit, enabled = !state.busy) { Text("‹ Day") }
+                if (state.adding) TextButton(onClick = { actions.adding(false) }, enabled = !state.busy) { Text("Cancel") }
+                else TextButton(onClick = actions.exit, enabled = !state.busy) { Text("‹ Day") }
                 Spacer(Modifier.weight(1f))
-                if (book != null) {
+                if (book != null && !state.adding) {
                     Box {
                         TextButton(onClick = { menu = true }) { Text("Backup") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -100,10 +101,10 @@ internal fun BusinessScreen(state: BusinessState, dark: Boolean, actions: Busine
                     Button(onClick = actions.retry) { Text("Retry") }
                 }
                 state.loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                book == null -> Box(Modifier.weight(1f)) { SetupBusiness(state, actions) }
+                book == null || state.adding -> Box(Modifier.weight(1f)) { SetupBusiness(state, actions) }
                 else -> {
                     Column(Modifier.weight(1f)) {
-                        BusinessPages(state, book, actions, gradient)
+                        key(book.business.id) { BusinessPages(state, book, actions, gradient) }
                     }
                     if (state.page == BusinessPage.Daily || state.page == BusinessPage.Debts) {
                         Button(onClick = {
@@ -152,25 +153,28 @@ private fun BusinessPages(state: BusinessState, book: Ledger, actions: BusinessA
         (slideInHorizontally { direction * it / 4 } + fadeIn()) togetherWith
             (slideOutHorizontally { -direction * it / 4 } + fadeOut())
     }, label = "Ledger tabs") { page ->
-        LazyColumn(Modifier.fillMaxSize().blockWhen(page != state.page),
+        LazyColumn(Modifier.fillMaxSize().testTag("business-scroll").blockWhen(page != state.page),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
-                Text("Business", style = MaterialTheme.typography.headlineLarge.copy(brush = gradient),
-                    fontWeight = FontWeight.Black)
-                Text("${book.business.currency} · ${book.business.zone}", color = colors.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyMedium)
+                BusinessPicker(state, book.business, actions, gradient)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     BusinessPage.entries.forEach { tab ->
                         FilterChip(page == tab, onClick = { actions.page(tab, Breakdown.All) }, label = { Text(tab.label) })
                     }
                 }
                 if (page == BusinessPage.Month) MonthPicker(state.period, state.today, actions.date)
-                else if (page != BusinessPage.History) BusinessDate(state.date, state.today, actions.date)
+                else if (page != BusinessPage.History && page != BusinessPage.Costs) BusinessDate(state.date, state.today, actions.date)
             }
             if (report == null) {
                 item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             } else when (page) {
+                BusinessPage.Costs -> {
+                    item { CostHeader(book, state, actions) }
+                    items(book.plans.sortedByDescending { it.first }, key = { it.id }) { plan ->
+                        PlanCard(plan, book.business, state, actions)
+                    }
+                }
                 BusinessPage.Month -> item {
                     val month = state.month
                     if (month == null || month.report.period != state.period) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -184,6 +188,7 @@ private fun BusinessPages(state: BusinessState, book: Ledger, actions: BusinessA
                     }
                 } else {
                     item { DailySummary(report, book.business, actions, gradient) }
+                    if (state.targets.isNotEmpty()) item { BudgetCard(state, book.business, actions) }
                     item { BreakdownHeader(state.filter, page, actions) }
                     val rows = report.active.asReversed().filter { state.filter.includes(report.daily.getValue(it.id)) }
                     if (rows.isEmpty()) item {

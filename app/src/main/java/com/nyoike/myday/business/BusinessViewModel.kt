@@ -40,6 +40,7 @@ class BusinessViewModel(
         pinned = saved.get<Long>("date")?.let(LocalDate::ofEpochDay),
         page = saved.get<String>("page")?.let(BusinessPage::valueOf) ?: BusinessPage.Daily,
         setup = saved["setup"] ?: SetupDraft(), editor = saved["editor"],
+        adding = saved["adding"] ?: false, cost = saved["cost"],
     ))
 
     /** Lifecycle-aware read-only stream consumed by the Compose route. */
@@ -92,12 +93,12 @@ class BusinessViewModel(
     /** Opens on business today. Closing clears financial content and cancels the observer after navigation. */
     fun navigate(open: Boolean) {
         val old = state.value
-        if (old.busy || old.editor != null || old.transfer != null) return
+        if (old.busy || old.editor != null || old.cost != null || old.transfer != null || old.adding) return
         saved["open"] = open
         saved["date"] = null
         saved["page"] = BusinessPage.Daily.name
         state.value = old.copy(open = open, page = BusinessPage.Daily, pinned = null, query = "",
-            filter = Breakdown.All, message = null, loading = open, ledger = null, report = null, month = null)
+            filter = Breakdown.All, message = null, loading = open, targets = emptyList(), profiles = emptyList(), ledger = null, report = null, month = null)
         if (open) reload() else {
             observer?.cancel()
             projection?.cancel()
@@ -110,14 +111,21 @@ class BusinessViewModel(
         projection?.cancel()
         state.value = state.value.copy(loading = true, failed = false)
         observer = viewModelScope.launch {
-            flow { emitAll(repository.observe()) }.catch { failure ->
+            flow {
+                emitAll(combine(repository.observe(), repository.profiles()) { book, profiles -> book to profiles })
+            }.catch { failure ->
                 if (failure !is Exception || failure is CancellationException) throw failure
                 projection?.cancel()
                 state.value = state.value.copy(loading = false, failed = true, ledger = null, report = null, month = null)
-            }.collect { ledger ->
+            }.collect { (ledger, profiles) ->
                 val previous = state.value.ledger
+                val id = ledger?.business?.id
+                val restored = saved.get<String>("owner")
+                if (restored != null && restored != id) resetSelection()
+                saved["owner"] = id
                 val today = currentDay(ledger)
-                state.value = state.value.copy(ledger = ledger, loading = false, today = today, month = null)
+                state.value = state.value.copy(ledger = ledger, profiles = profiles, loading = false, today = today,
+                    month = null, report = null, targets = emptyList())
                 project()
                 if (ledger != null && needsCatchUp(previous, ledger, today)) refreshMonths()
             }
@@ -130,7 +138,7 @@ class BusinessViewModel(
      * a multi-row import or an interrupted publication requires another pass.
      */
     private fun needsCatchUp(previous: Ledger?, next: Ledger, today: LocalDate): Boolean {
-        if (previous == null || state.value.monthFailed) return true
+        if (previous == null || previous.business.id != next.business.id || state.value.monthFailed) return true
         if (previous.entries == next.entries) return false
         if (catchUp?.isActive == true || next.entries.size != previous.entries.size + 1 ||
             next.entries.subList(0, previous.entries.size) != previous.entries) return true
@@ -146,8 +154,10 @@ class BusinessViewModel(
         val book = snapshot.ledger ?: return
         if (snapshot.report?.date != snapshot.date) state.value = snapshot.copy(report = null)
         projection = viewModelScope.launch {
-            val report = withContext(worker) { book.report(snapshot.date) }
-            state.value = state.value.copy(report = report)
+            val (report, targets) = withContext(worker) {
+                book.report(snapshot.date) to book.installments(YearMonth.from(snapshot.date))
+            }
+            state.value = state.value.copy(report = report, targets = targets)
             if (snapshot.page == BusinessPage.Month) {
                 val month = withContext(worker) { book.monthView(snapshot.period, snapshot.today) }
                 state.value = state.value.copy(month = month)
@@ -168,6 +178,7 @@ class BusinessViewModel(
         saved["page"] = page.name
         val changed = state.value.page != page
         state.value = state.value.copy(page = page, filter = filter)
+        if (changed && page == BusinessPage.Costs) choose(null)
         if (changed && page == BusinessPage.Month) {
             if (state.value.date > state.value.today) choose(null) else project()
         }
@@ -183,12 +194,120 @@ class BusinessViewModel(
         state.value = state.value.copy(message = null)
     }
 
-    /** Accepts bounded setup edits before the first transaction only. */
+    /** Clear cross-business draft, date and private UI state before publishing a different selection. */
+    private fun resetSelection() {
+        projection?.cancel()
+        saved["page"] = BusinessPage.Daily.name
+        saved["date"] = null
+        saved["editor"] = null
+        saved["cost"] = null
+        saved["adding"] = false
+        saved["setup"] = null
+        state.value = state.value.copy(page = BusinessPage.Daily, pinned = null, query = "", filter = Breakdown.All,
+            editor = null, cost = null, transfer = null, setup = SetupDraft(), adding = false, message = null,
+            report = null, month = null, targets = emptyList())
+    }
+
+    /** Show a separate creation draft. Cancelling leaves the current selection unchanged. */
+    fun addBusiness(adding: Boolean) {
+        val current = state.value
+        if (current.busy || current.editor != null || current.cost != null || current.transfer != null) return
+        val draft = SetupDraft(name = "")
+        saved["adding"] = adding
+        saved["setup"] = draft
+        state.value = current.copy(adding = adding, setup = draft, message = null)
+    }
+
+    /** Persist selection. Only the observed profile can supply amounts or receive the next command. */
+    fun switchBusiness(id: String) {
+        val current = state.value
+        if (current.editor != null || current.cost != null || current.transfer != null || current.adding ||
+            id == current.ledger?.business?.id || current.profiles.none { it.id == id }) return
+        command("Couldn’t switch business.") { repository.select(id) }
+    }
+
+    /** A changed display name keeps identity and existing encrypted files usable. */
+    fun renameBusiness(name: String) {
+        val business = state.value.ledger?.business ?: return
+        command("Couldn’t rename this business.") { repository.rename(business, name) }
+    }
+
+    /** Persist a bounded editor only. No snapshot, passphrase or pending payment is saved. */
+    private fun cost(value: CostEditor?) {
+        saved["cost"] = value
+        state.value = state.value.copy(cost = value)
+    }
+
+    /** Open current-month terms without creating any transactions until confirmation. */
+    fun beginCost(loan: Boolean) {
+        val current = state.value
+        if (!current.busy && current.ledger != null && current.cost == null && current.editor == null)
+            cost(CostEditor(CostDraft(loan, YearMonth.from(current.today))))
+    }
+
+    /** Retain incomplete input for recreation, clearing any previously reviewed terms. */
+    fun changeCost(draft: CostDraft) {
+        val form = state.value.cost ?: return
+        if (!state.value.busy && draft.id == form.initial.id && draft.loan == form.initial.loan &&
+            draft.label.length <= 80 && draft.amount.length <= 24 && draft.payment.length <= 24 &&
+            draft.rate.length <= 8 && draft.months.length <= 3)
+            cost(form.copy(draft = draft, preview = null, error = null))
+    }
+
+    /** Require confirmation to abandon a modified schedule, including from system Back. */
+    fun closeCost() {
+        val form = state.value.cost ?: return
+        if (!state.value.busy) cost(if (form.initial == form.draft) null else form.copy(discard = true))
+    }
+
+    /** Dismissal never commits a schedule or touches an existing payable. */
+    fun discardCost(confirmed: Boolean) {
+        if (state.value.cost?.discard == true) cost(if (confirmed) null else state.value.cost?.copy(discard = false))
+    }
+
+    /** First validate and review, then save exactly those terms and any due charges atomically. */
+    fun saveCost() {
+        val current = state.value
+        val form = current.cost ?: return
+        val book = current.ledger ?: return
+        if (form.discard) return
+        command("Couldn’t save this schedule. Try again.") {
+            val plan = form.preview
+            if (plan == null) cost(form.copy(preview = form.draft.plan(book.business), error = null))
+            else {
+                repository.schedule(book, plan)
+                cost(null)
+                state.value = state.value.copy(message = "Schedule saved")
+            }
+        }
+    }
+
+    /** Stop only future instructions. A confirmed balance and posted bills remain collectible. */
+    fun stopCost(plan: CostPlan) {
+        val book = state.value.ledger ?: return
+        if (plan !in book.plans || plan.stop != null) return
+        command("Couldn’t stop this schedule.") {
+            repository.schedule(book, plan.copy(stop = YearMonth.from(state.value.today).plusMonths(1)))
+            state.value = state.value.copy(message = "Future charges stopped")
+        }
+    }
+
+    /** Confirm the unpaid portion of the selected plan once. Room rechecks both legs under one lock. */
+    fun payCost(target: Installment) {
+        val book = state.value.ledger ?: return
+        if (target !in state.value.targets) return
+        command("Payment changed. Review the latest balance.") {
+            repository.pay(book, target)
+            state.value = state.value.copy(message = "Payment recorded")
+        }
+    }
+
+    /** Accept bounded setup edits without mutating the current profile. */
     fun configure(change: (SetupDraft) -> SetupDraft) {
         val current = state.value
-        if (current.busy || current.ledger != null) return
+        if (current.busy || current.ledger != null && !current.adding) return
         val next = change(current.setup)
-        if (next.currency.length > 3 || next.zone.length > 80) return
+        if (next.name.length > 60 || next.currency.length > 3 || next.zone.length > 80) return
         saved["setup"] = next
         state.value = current.copy(setup = next, message = null)
     }
@@ -196,7 +315,7 @@ class BusinessViewModel(
     /** Confirms the ISO code and zone once. Failed setup retains every field for retry. */
     fun start() {
         val setup = state.value.setup
-        if (state.value.ledger != null || state.value.loading || state.value.failed) return
+        if (state.value.ledger != null && !state.value.adding || state.value.loading || state.value.failed) return
         command("Couldn’t save setup. Try again.") { repository.create(setup.profile()) }
     }
 
@@ -218,6 +337,10 @@ class BusinessViewModel(
         val book = current.ledger ?: return
         if (current.busy || current.editor != null || current.transfer != null || type.linked != (original != null)) return
         if (current.date > current.today && current.page != BusinessPage.History) return
+        if (original != null && book.managed(original.id) && type != EntryType.Settlement) {
+            state.value = current.copy(message = "Manage future charges in Rent & loans.")
+            return
+        }
         val boundary = book.lockedThrough
         if (type == EntryType.Void && boundary != null && original != null &&
             minOf(original.date, original.coversFrom ?: original.date) <= boundary) {
@@ -354,7 +477,13 @@ class BusinessViewModel(
     fun restore() {
         val incoming = state.value.transfer?.review ?: return
         command("Restore failed. Your current entries are unchanged.") {
+            ensure(state.value.adding || state.value.ledger == null || state.value.ledger?.business?.id == incoming.business.id,
+                "This backup belongs to a different business. Use Add business or switch first.")
             repository.restore(incoming)
+            if (state.value.adding) {
+                saved["adding"] = false
+                state.value = state.value.copy(adding = false)
+            }
             state.value = state.value.copy(transfer = null, message = "Ledger restored")
             choose(null)
             page(BusinessPage.Daily)
@@ -377,6 +506,7 @@ class BusinessViewModel(
                 val message = (failure as? LedgerIssue)?.message ?: fallback
                 val current = state.value
                 when {
+                    current.cost != null -> cost(current.cost.copy(error = message))
                     current.editor != null -> editor(current.editor.copy(error = message))
                     current.transfer != null -> state.value = current.copy(transfer = current.transfer.copy(error = message))
                     else -> state.value = current.copy(message = message)

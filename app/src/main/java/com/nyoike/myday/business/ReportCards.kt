@@ -213,16 +213,16 @@ internal fun EventCard(
                     }
                     if (!cancelled && !audit && (history || report.date <= today)) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (!history && balance != null && balance.refundable > 0) {
+                            if (!history && balance != null && balance.refundable > 0 && !book.managed(row.id)) {
                                 TextButton(onClick = { actions.begin(EntryType.Refund, row) }) { Text("Refund") }
                             }
                             if (!history && balance != null && balance.remaining > 0) {
                                 TextButton(onClick = { actions.begin(EntryType.Settlement, row) }) { Text("Payment") }
                             }
                             val locked = book.lockedThrough?.let { minOf(row.date, row.coversFrom ?: row.date) <= it } == true
-                            if (!locked) TextButton(onClick = { actions.begin(EntryType.Void, row) }) {
+                            if (!locked && !book.managed(row.id)) TextButton(onClick = { actions.begin(EntryType.Void, row) }) {
                                 Text("Void entry", color = colors.error)
-                            } else if (history && row.type.split && !row.type.linked) {
+                            } else if (history && row.type.split && !row.type.linked && !book.managed(row.id)) {
                                 TextButton(onClick = { actions.begin(EntryType.Refund, row) }) { Text("Refund today") }
                             }
                         }

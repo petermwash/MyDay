@@ -85,6 +85,29 @@ class PlannerDatabaseTest {
     }
 
     /**
+     * Pin the PRAGMA read to the writer inside a transaction. A pooled read-only connection
+     * has independent settings. FULL is 2 and EXTRA is 3. Reopen the same file to catch a
+     * durability callback that was accidentally attached only to database creation.
+     */
+    @Test
+    fun commitsRequestFullSynchronizationOnEveryOpen() {
+        repeat(2) {
+            withDatabase { db ->
+                val writer = db.openHelper.writableDatabase
+                writer.beginTransaction()
+                try {
+                    writer.query("PRAGMA synchronous").use { cursor ->
+                        assertTrue(cursor.moveToFirst())
+                        assertTrue(cursor.getInt(0) >= 2)
+                    }
+                } finally {
+                    writer.endTransaction()
+                }
+            }
+        }
+    }
+
+    /**
      * Persists three kinds of entry, including equal titles. Replay a stale write after
      * completion and verify a different device zone cannot move the original. Then move
      * and edit the records and reopen again to check the old arc and date disappeared.
@@ -606,6 +629,90 @@ class PlannerDatabaseTest {
             db.openHelper.writableDatabase.execSQL("DROP TRIGGER simulate_failure")
             store.clean(before, period, 0)
             assertTrue(requireNotNull(store.observe().first()).entries.isEmpty())
+        }
+    }
+
+    /**
+     * Open the last shipped schema. Switch between named ledgers and catch up while
+     * one is inactive. Retries and stale commands must never move money between them.
+     */
+    @Test
+    fun versionSevenKeepsSelectionAndSchedulesIndependent() {
+        migrations.createDatabase(file, 6).use { old ->
+            old.execSQL("INSERT INTO business (id,currency,zone,stock) VALUES ('old','KES','Africa/Nairobi',0)")
+            old.execSQL("""INSERT INTO ledger (id,book,sequence,day,kind,amount,note,category,party,cost)
+                VALUES ('one','old',0,?,'income',70000,'Design','Income','',0)""",
+                arrayOf(LocalDate.of(2025, 1, 5).toEpochDay()))
+        }
+        migrations.runMigrationsAndValidate(file, 7, true, PlannerDatabase.migration6To7).close()
+        val month = java.time.YearMonth.of(2025, 2)
+        val second = SetupDraft(name = "Repair shop", currency = "USD", zone = "UTC", stock = true).profile()
+        withDatabase { db ->
+            val store = RoomBusinessRepository(db.business(), monthClock)
+            val original = requireNotNull(store.observe().first())
+            assertEquals("My business", original.business.name)
+            store.rename(original.business, "Studio")
+            val studio = requireNotNull(store.observe().first())
+            store.schedule(studio, CostDraft(false, month, label = "Office", amount = "2800").plan(studio.business))
+            store.create(second)
+            assertEquals(2, store.profiles().first().size)
+            assertEquals(Ledger(second), store.observe().first())
+            assertTrue(runCatching { store.append(studio.business, original.entries.single().copy(id = "stale")) }
+                .exceptionOrNull() is LedgerIssue)
+            assertTrue(runCatching { store.select("missing") }.exceptionOrNull() is LedgerIssue)
+            assertTrue(runCatching { store.create(second.copy(id = "collision")) }.exceptionOrNull() is LedgerIssue)
+            repeat(2) { store.consolidate() }
+            assertEquals(Ledger(second), store.observe().first())
+            store.select("old")
+            val saved = requireNotNull(store.observe().first())
+            assertEquals("Studio", saved.business.name)
+            assertEquals(70_000L, saved.months.single().report.profit)
+            assertEquals(10_000L, saved.report(month.atDay(28)).expenses)
+            assertEquals(2, saved.entries.size)
+            store.select(second.id)
+        }
+        withDatabase { db ->
+            val store = RoomBusinessRepository(db.business(), monthClock)
+            assertEquals(Ledger(second), store.observe().first())
+            store.select("old")
+            val later = RoomBusinessRepository(db.business(), java.time.Clock.offset(monthClock, java.time.Duration.ofDays(33)))
+            repeat(2) { later.consolidate() }
+            val studio = requireNotNull(later.observe().first())
+            assertEquals(3, studio.entries.size)
+            assertEquals(2, studio.months.size)
+            val instruction = studio.plans.single()
+            later.schedule(studio, instruction.copy(stop = month.plusMonths(2)))
+            val stopped = requireNotNull(later.observe().first())
+            assertTrue(stopped.missingBills(month.plusMonths(5).atDay(1)).isEmpty())
+            later.select(second.id)
+            assertEquals(Ledger(second), later.observe().first())
+        }
+    }
+
+    /** Principal and interest settle together and a second confirmation cannot apply either payment twice. */
+    @Test
+    fun installmentIsAtomicAndCannotBePaidTwice() {
+        val business = SetupDraft(name = "Studio").profile()
+        val month = java.time.YearMonth.of(2025, 2)
+        val plan = CostDraft(true, month, label = "Workshop", amount = "10000",
+            rate = "12", months = "4", payment = "3000").plan(business)
+        withDatabase { db ->
+            val store = RoomBusinessRepository(db.business(), monthClock)
+            store.create(business)
+            store.schedule(Ledger(business), plan)
+            val expected = requireNotNull(store.observe().first())
+            val target = expected.installments(month).single()
+            store.pay(expected, target)
+            assertTrue(runCatching { store.pay(expected, target) }.exceptionOrNull() is LedgerIssue)
+            val paid = requireNotNull(store.observe().first())
+            assertEquals(4, paid.entries.size)
+            assertEquals(0L, paid.installments(month).single().remaining)
+            assertEquals(710_000L, paid.report(month.atEndOfMonth()).payable)
+            val next = RoomBusinessRepository(db.business(), java.time.Clock.offset(monthClock, java.time.Duration.ofDays(33)))
+            next.consolidate()
+            val updated = requireNotNull(next.observe().first())
+            assertEquals(7100L, updated.installments(month.plusMonths(1)).single().interest)
+            assertEquals(-10_000L, updated.months.single().report.profit)
         }
     }
 }

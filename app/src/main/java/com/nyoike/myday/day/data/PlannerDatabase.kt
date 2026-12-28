@@ -106,8 +106,8 @@ internal interface PlanDao {
  * a populated upgrade test. An unsupported schema must fail visibly without deleting data.
  */
 @Database(
-    entities = [PlanRow::class, HabitRow::class, RuleRow::class, LogRow::class, BusinessRow::class, EventRow::class, MonthRow::class],
-    version = 6, exportSchema = true,
+    entities = [PlanRow::class, HabitRow::class, RuleRow::class, LogRow::class, BusinessRow::class, EventRow::class, MonthRow::class, CostRow::class],
+    version = 7, exportSchema = true,
 )
 internal abstract class PlannerDatabase : RoomDatabase() {
     /** Returns Room's generated implementation bound to this connection pool. */
@@ -208,13 +208,45 @@ internal abstract class PlannerDatabase : RoomDatabase() {
             }
         }
 
+        /** Preserve the existing single business as the selection and introduce per-business recurring terms. */
+        val migration6To7 = object : Migration(6, 7) {
+            /** Defaults on both profile columns match fresh installs. No ledger or monthly rows are rewritten. */
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE business ADD COLUMN name TEXT NOT NULL DEFAULT 'My business'")
+                db.execSQL("ALTER TABLE business ADD COLUMN selected INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("""
+                    CREATE TABLE cost_plans (
+                        book TEXT NOT NULL, id TEXT NOT NULL, label TEXT NOT NULL, first TEXT NOT NULL,
+                        amount INTEGER NOT NULL, rate INTEGER NOT NULL, term INTEGER NOT NULL,
+                        payment INTEGER NOT NULL, stop TEXT, PRIMARY KEY(book, id),
+                        FOREIGN KEY(book) REFERENCES business(id)
+                    )
+                """)
+            }
+        }
+
+        /**
+         * Request a durable commit for every acknowledged planner, habit and business change.
+         * A device losing power can discard a recent WAL commit under NORMAL synchronization.
+         * FULL adds a storage flush on the writer. Room runs those writes off the UI thread.
+         * Keep a payment's two legs and each batch of monthly bills in one transaction so they
+         * share a single flush. This connection setting must be reapplied on every open.
+         */
+        private val durableWrites = object : RoomDatabase.Callback() {
+            /** Configure the writer after migration and before user transactions can begin. */
+            override fun onOpen(db: SupportSQLiteDatabase) {
+                db.execSQL("PRAGMA synchronous = FULL")
+            }
+        }
+
         /**
          * Creates a lazy database using the process [context]. Only tests override [name]
          * so their files can be reopened independently of the user's real planner.
          */
         fun open(context: Context, name: String = "planner.db"): PlannerDatabase =
             Room.databaseBuilder(context.applicationContext, PlannerDatabase::class.java, name)
-                .addMigrations(migration1To2, migration2To3, migration3To4, migration4To5, migration5To6)
+                .addCallback(durableWrites)
+                .addMigrations(migration1To2, migration2To3, migration3To4, migration4To5, migration5To6, migration6To7)
                 .build()
     }
 }

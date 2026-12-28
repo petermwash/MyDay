@@ -167,7 +167,7 @@ private fun Entry.refundEffect(original: Entry): Effect = when (original.type) {
  * civil dates. Corrections cancel exactly one event on its original date. Reversing
  * a settlement reopens the obligation, unless later rows would become inconsistent.
  */
-private fun Ledger.cancellations(): Set<String> {
+internal fun Ledger.cancellations(): Set<String> {
     val seen = mutableMapOf<String, Entry>()
     val removed = mutableSetOf<String>()
     for (row in entries) {
@@ -197,10 +197,10 @@ private fun Ledger.cancellations(): Set<String> {
  * @throws ArithmeticException if a total exceeds the supported minor-unit range.
  */
 fun Ledger.report(date: LocalDate): DailyReport {
-    val removed = cancellations()
+    val removed = voids
     val balances = linkedMapOf<String, Balance>()
     val effects = mutableMapOf<String, Effect>()
-    val ordered = entries.sortedBy { it.date }
+    val ordered = timeline
     var stock = 0L
     var owner = 0L
     for (row in ordered) {
@@ -249,6 +249,7 @@ fun Ledger.report(date: LocalDate): DailyReport {
 fun Ledger.validate() {
     try {
         entries.total { Math.addExact(it.amount, it.cost) }
+        checkSchedules()
         ensure(months.zipWithNext().all { (a, b) -> a.period < b.period }, "Duplicate or unordered months.")
         for (record in months) {
             val report = record.report

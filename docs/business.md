@@ -4,7 +4,7 @@ Open **Business** on [Day](screenshots/phase-5/business-shortcut.png). The short
 
 [Daily in light mode](screenshots/phase-5/business-light.png) · [Dark mode](screenshots/phase-5/business-dark.png) · [Debts](screenshots/phase-5/business-debts.png) · [Rent](screenshots/phase-5/business-rent.png) · [200% text](screenshots/phase-5/business-large.png)
 
-See [monthly results, review, retention and recovery](months.md) for the Month tab.
+See [business switching, scheduled rent and loan payments](release.md) and [monthly results, review, retention and recovery](months.md).
 
 ## Record a day
 
@@ -37,7 +37,7 @@ The reporting choices draw on [IFRS 15 revenue recognition](https://www.ifrs.org
 
 ### Debts, refunds and corrections
 
-- **More types** offers borrowing, lending, owner deposits and withdrawals. Principal affects cash and debt. Record interest or charges separately. Use **Already owed to me** or **I already owe** for an existing balance with no new cash or earnings.
+- **More types** offers borrowing, lending, owner deposits and withdrawals. Principal affects cash and debt. Record interest or charges separately on manual loans. A scheduled loan creates its own monthly interest bill. Use **Already owed to me** or **I already owe** for an existing balance with no new cash or earnings.
 - **Refund** is available in the original daily card's details. Select the actual refund date. Use a split to distinguish cash returned from credit against an unpaid balance. A supplier refund reduces expenses on the refund day. An earlier coverage schedule remains intact.
 - **Void entry** requires a reason. It cancels the event on its original date while keeping the original and correction in History. To replace a mistaken charge, void it and post the corrected one. Void dependent payments and refunds before cancelling their source. Voiding a payment reopens that part of the debt.
 - **Services only** hides inventory controls. Optional **Include stock** supports an opening value, purchases and product sales with explicit cost of goods. Unsold stock carries forward at recorded cost. It does not count units by product or infer a cost. Returns can restore a specified cost to stock.
@@ -57,7 +57,7 @@ To restore, choose **Restore backup**, select the file, enter its passphrase and
 - [BusinessViewModel](../app/src/main/java/com/nyoike/myday/business/BusinessViewModel.kt) owns navigation, business-day rollover, recoverable drafts, asynchronous projections, posting and restore review. [BusinessState](../app/src/main/java/com/nyoike/myday/business/BusinessState.kt) exposes immutable state. No passphrase or complete journal enters the saved-state registry.
 - [BusinessScreen](../app/src/main/java/com/nyoike/myday/business/BusinessScreen.kt) reuses the clock colors, animated reveal and a scrollable daily report. [BusinessEditor](../app/src/main/java/com/nyoike/myday/business/BusinessEditor.kt) and the [file flow](../app/src/main/java/com/nyoike/myday/business/BusinessRoute.kt) share the planner's four animated groups and reverse exit. [Previews](../app/src/debug/java/com/nyoike/myday/business/BusinessPreviews.kt) use synthetic entries only in debug builds.
 - [Ledger](../app/src/main/java/com/nyoike/myday/business/model/Ledger.kt) parses ISO currency precision into integer minor units and rejects excess decimals, negative amounts and grouping separators. [DailyReport](../app/src/main/java/com/nyoike/myday/business/model/DailyReport.kt) validates links in insertion order, then replays active events by business date. Stock and principal cannot go negative. A separate date slice allocates shared costs independently of cash.
-- [Schema 5](../app/schemas/com.nyoike.myday.day.data.PlannerDatabase/5.json) adds a business profile and an indexed event table. [BusinessDao](../app/src/main/java/com/nyoike/myday/business/data/BusinessDao.kt) compares command IDs and checks the timeline in the same transaction as the append. Replays of an identical command are harmless. A duplicate ID with different contents fails. Import rolls back on a failed write. A single snapshot currently reads the complete business history. Large multiyear datasets still need performance measurements.
+- [Schema 5](../app/schemas/com.nyoike.myday.day.data.PlannerDatabase/5.json) adds a business profile and an indexed event table. [BusinessDao](../app/src/main/java/com/nyoike/myday/business/data/BusinessDao.kt) compares command IDs and checks the timeline in the same transaction as the append. Replays of an identical command are harmless. A duplicate ID with different contents fails. Import rolls back on a failed write. Each snapshot reads the selected business’s retained journal. See the [five-year workload and device results](release.md#verification).
 
 ## Verification
 
