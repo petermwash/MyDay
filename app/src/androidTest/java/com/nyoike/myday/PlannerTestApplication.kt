@@ -16,6 +16,9 @@ import org.junit.rules.ExternalResource
 
 /** Test-only application. Access without a fixture fails before opening any production file. */
 class PlannerTestApplication : MyDayApplication() {
+    /** Never start a personal ledger worker while tests are using temporary databases. */
+    override val backgroundReports: Boolean = false
+
     /** Disable production preferences. Storage behavior has its own disposable DataStore test. */
     override val appearance: com.nyoike.myday.day.data.AppearanceStore? = null
 

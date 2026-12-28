@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import com.nyoike.myday.business.model.*
 import com.nyoike.myday.day.AnimatedEditor
 import com.nyoike.myday.day.stage
+import java.time.YearMonth
 import java.time.LocalDate
 
 /**
@@ -32,6 +33,10 @@ import java.time.LocalDate
  * @property document Opens the system picker for import when true, export otherwise.
  * @property retry Resubscribes after a failed read.
  * @property dismiss Clears a transient acknowledgement.
+ * @property refresh Rebuilds any missed or changed provisional periods.
+ * @property review Requests a close or reopen of the specific reviewed journal.
+ * @property cleanup Starts a separate picker for an existing backup to verify before removal.
+ * @property export Opens the system destination picker for a readable summary.
  */
 internal class BusinessActions(
     val exit: () -> Unit = {}, val date: (LocalDate?) -> Unit = {},
@@ -39,6 +44,8 @@ internal class BusinessActions(
     val begin: (EntryType, Entry?) -> Unit = { _, _ -> }, val search: (String) -> Unit = {},
     val configure: ((SetupDraft) -> SetupDraft) -> Unit = {}, val start: () -> Unit = {},
     val document: (Boolean) -> Unit = {}, val retry: () -> Unit = {}, val dismiss: () -> Unit = {},
+    val refresh: () -> Unit = {}, val review: (Ledger, YearMonth, Boolean) -> Unit = { _, _, _ -> },
+    val cleanup: (CleanupRequest) -> Unit = {}, val export: (MonthView) -> Unit = {},
 )
 
 /**
@@ -54,10 +61,30 @@ internal fun BusinessRoute(state: BusinessState, model: BusinessViewModel, dark:
     val read = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
         if (it != null) model.document(it.toString(), true)
     }
+    // Keep neither a cleanup authorization nor a financial report in the Activity registry.
+    // If the Activity is destroyed before selection, a new explicit request is necessary.
+    var requested by remember { mutableStateOf<CleanupRequest?>(null) }
+    var exporting by remember { mutableStateOf<MonthView?>(null) }
+    val verify = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val request = requested
+        requested = null
+        if (uri != null && request != null) model.document(uri.toString(), true, request)
+    }
+    val report = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        val selected = exporting
+        exporting = null
+        if (uri != null && selected != null) model.saveReport(uri.toString(), selected)
+    }
     val actions = BusinessActions({ model.navigate(false) }, model::choose, model::page, model::begin, model::search,
         model::configure, model::start, { restore ->
             if (restore) read.launch(arrayOf("*/*")) else create.launch("MyDay-ledger-${state.today}.myday")
-        }, model::reload, model::dismiss)
+        }, model::reload, model::dismiss, model::refreshMonths, model::review, { request ->
+            requested = request
+            verify.launch(arrayOf("*/*"))
+        }, { view ->
+            exporting = view
+            report.launch("MyDay-${view.report.period}.txt")
+        })
     BackHandler(state.open && state.editor == null && state.transfer == null) {
         when {
             state.page != BusinessPage.Daily || state.filter != Breakdown.All -> model.page(BusinessPage.Daily)
@@ -81,16 +108,28 @@ internal fun BusinessRoute(state: BusinessState, model: BusinessViewModel, dark:
 private fun TransferSheet(state: BusinessState, model: BusinessViewModel) {
     AnimatedEditor(state.transfer, model::closeDocument, { false }, {}) { transfer, stages, modifier ->
         val incoming = transfer.review
+        val removal = transfer.cleanup
+        var confirmed by remember(transfer.uri) { mutableStateOf(false) }
         var password by remember(transfer.uri) { mutableStateOf("") }
         var confirmation by remember(transfer.uri) { mutableStateOf("") }
         val valid = if (transfer.restore) password.isNotEmpty() else password.length >= 12 && password == confirmation
         Surface(modifier, shape = RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp)) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(if (transfer.restore) "Restore ledger" else "Encrypted backup", Modifier.stage(stages[0]),
+                Text(if (removal != null) "Confirm cleanup" else if (transfer.restore) "Restore ledger" else "Encrypted backup", Modifier.stage(stages[0]),
                     style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
                 if (incoming == null) {
-                    Text(if (transfer.restore) "Enter the file’s passphrase to review this backup."
+                    if (removal != null) {
+                        Text("Remove ${removal.count} independent entries from ${removal.period} only. " +
+                            "Only the original backup can recover their details. Keep it and its passphrase safe.",
+                            color = MaterialTheme.colorScheme.error)
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Checkbox(checked = confirmed, onCheckedChange = { confirmed = it }, enabled = !state.busy)
+                            Text("I have met my recordkeeping needs and want to remove these entries.")
+                        }
+                    }
+                    Text(if (removal != null) "Enter the backup passphrase to verify the file before removal."
+                        else if (transfer.restore) "Enter the file’s passphrase to review this backup."
                         else "Includes this business only. Use at least 12 characters and keep the passphrase safe. It cannot be recovered.",
                         Modifier.stage(stages[1]))
                     Column(Modifier.stage(stages[2])) {
@@ -98,24 +137,28 @@ private fun TransferSheet(state: BusinessState, model: BusinessViewModel) {
                         if (!transfer.restore) SecretField("Repeat passphrase", confirmation, !state.busy) { confirmation = it }
                     }
                 } else {
-                    Text("${incoming.business.currency} · ${incoming.business.zone} · ${incoming.entries.size} entries",
+                    Text("${incoming.business.currency} · ${incoming.business.zone} · ${incoming.entries.size} entries · ${incoming.months.size} reports",
                         Modifier.stage(stages[1]), fontWeight = FontWeight.Bold)
-                    Text("Restore into an empty ledger or add missing entries from a matching history. Conflicting records will be rejected. Plans and habits stay unchanged.",
+                    Text("Restore into an empty ledger, extend matching history or recover receipt-matched details. Conflicting records will be rejected. Plans and habits stay unchanged.",
                         Modifier.stage(stages[2]))
                 }
                 transfer.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 FlowRow(Modifier.stage(stages[3]), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = model::closeDocument, enabled = !state.busy) { Text("Cancel") }
-                    Button(enabled = !state.busy && (valid || incoming != null), onClick = {
+                    Button(enabled = !state.busy && (valid || incoming != null) && (removal == null || confirmed),
+                        colors = if (removal == null) ButtonDefaults.buttonColors() else ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
+                        onClick = {
                         if (incoming != null) model.restore() else {
                             val chars = password.toCharArray()
                             password = ""
                             confirmation = ""
-                            model.transfer(chars)
+                            model.transfer(chars, confirmRemoval = confirmed)
                         }
                     }) {
                         Text(when {
                             state.busy -> "Working…"
+                            removal != null -> "Verify and remove"
                             incoming != null -> "Confirm restore"
                             transfer.restore -> "Review backup"
                             else -> "Save backup"

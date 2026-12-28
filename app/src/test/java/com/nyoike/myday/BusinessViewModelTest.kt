@@ -32,6 +32,18 @@ private class BusinessFixture : BusinessRepository, LedgerFiles {
     /** Fails the next write or file operation until reset by the test. */
     var fail = false
 
+    /** A simulated database can record each explicit cleanup invocation for the controller test. */
+    var cleanups = 0
+
+    /** No worker is needed for the single-day controller fixture. */
+    override suspend fun consolidate() = Unit
+
+    /** Review transactions are exercised against a real file in the shared Android suite. */
+    override suspend fun review(expected: Ledger, period: java.time.YearMonth, close: Boolean) = Unit
+
+    /** Count confirmed operations without touching the supplied in-memory ledger. */
+    override suspend fun clean(verified: Ledger, period: java.time.YearMonth, keep: Int) { cleanups++ }
+
     /** Only a successful fake write creates a restorable snapshot. */
     var backup: Ledger? = null
 
@@ -69,6 +81,9 @@ private class BusinessFixture : BusinessRepository, LedgerFiles {
         if (fail) throw IOException()
         backup = ledger
     }
+
+    /** No real report leaves the fixture during controller tests. */
+    override suspend fun writeReport(uri: String, text: String) = Unit
 
     /** Delivers the previous in-memory snapshot without accessing a real file provider. */
     override suspend fun read(uri: String, password: CharArray): Ledger = requireNotNull(backup)
@@ -184,6 +199,40 @@ class BusinessViewModelTest {
         vm.configure { it.copy(zone = "Africa/Nairobi", currency = "kes") }
         vm.start()
         assertEquals("KES", store.book.value!!.business.currency)
+    }
+
+    /** Cleanup fails closed on a stale file, a wrong revision, a failed read or missing confirmation. */
+    @Test
+    fun cleanupRequiresExactBackupAndFreshConfirmation() {
+        val store = BusinessFixture()
+        val day = LocalDate.of(2026, 11, 1)
+        val period = java.time.YearMonth.from(day)
+        val book = Ledger(SetupDraft().profile(), listOf(Entry("s", day, EntryType.Income, 1000, "Repair")))
+        val closed = book.copy(months = listOf(MonthRecord(book.computeMonth(period), 3, true)))
+        store.book.value = closed
+        val vm = model(store)
+        vm.navigate(true)
+        vm.page(BusinessPage.Month)
+        vm.choose(day)
+        assertEquals(1, vm.uiState.value.month!!.eligible)
+        val request = com.nyoike.myday.business.CleanupRequest(period, 3, 0, 1)
+        vm.document("test", true, request)
+        vm.transfer("unconfirmed".toCharArray())
+        assertEquals(0, store.cleanups)
+        val chars = "bad file".toCharArray()
+        vm.transfer(chars, true)
+        assertTrue(chars.all { it == ' ' })
+        assertNotNull(vm.uiState.value.transfer!!.error)
+        store.backup = book
+        vm.transfer("mismatched file".toCharArray(), true)
+        store.backup = closed
+        vm.document("test", true, request.copy(revision = 2))
+        vm.transfer("old report".toCharArray(), true)
+        assertEquals(0, store.cleanups)
+        vm.document("test", true, request)
+        vm.transfer("verified backup".toCharArray(), true)
+        assertEquals(1, store.cleanups)
+        assertNull(vm.uiState.value.transfer)
     }
 
     /** Export failure keeps local data. Reading a backup alone is insufficient to trigger a restore. */

@@ -3,6 +3,7 @@ package com.nyoike.myday.business
 import com.nyoike.myday.business.model.*
 import java.io.Serializable
 import java.time.LocalDate
+import java.time.YearMonth
 
 /**
  * Business navigation, retained independently of the planner's selected date.
@@ -11,6 +12,8 @@ import java.time.LocalDate
 enum class BusinessPage(val label: String) {
     /** Selected day's performance, cash and individual contributions. */
     Daily("Daily"),
+    /** Calendar-month results, comparisons, review and protected retention controls. */
+    Month("Month"),
     /** Open obligations as of the selected day, including earlier months. */
     Debts("Debts"),
     /** All retained events, including voids, searchable across dates. */
@@ -72,8 +75,21 @@ data class BusinessEditorState(
  * @property restore True for an existing encrypted document, false for a new backup.
  * @property review Validated snapshot awaiting explicit import, null before decryption.
  * @property error A recoverable read, write or reconciliation error.
+ * @property cleanup Explicit one-month selection. Only the separate cleanup picker can supply it.
  */
-data class Transfer(val uri: String, val restore: Boolean, val review: Ledger? = null, val error: String? = null)
+data class Transfer(
+    val uri: String, val restore: Boolean, val review: Ledger? = null,
+    val error: String? = null, val cleanup: CleanupRequest? = null,
+)
+
+/**
+ * Disposable confirmation tied to a single monthly revision. Never saved across process death.
+ * @property period Closed month selected for cleanup.
+ * @property revision Version seen when the user selected a file.
+ * @property keep Prior completed months protected alongside the current month.
+ * @property count Exact number shown before requesting irreversible removal.
+ */
+data class CleanupRequest(val period: YearMonth, val revision: Long, val keep: Int, val count: Int)
 
 /**
  * Business UI snapshot. No financial figures are exposed by Day or its navigation button.
@@ -83,6 +99,8 @@ data class Transfer(val uri: String, val restore: Boolean, val review: Ledger? =
  * @property setup Unconfirmed first-use settings.
  * @property ledger Consistent repository emission, null before setup.
  * @property report Daily components and closing balances matching the current date.
+ * @property month Selected monthly report and comparison, absent while projecting or outside Month.
+ * @property monthFailed Independent consolidation failure that never blocks new postings.
  * @property page Selected destination within Business.
  * @property filter Breakdown requested by a dashboard tap.
  * @property query Text matched against retained entries on the history page.
@@ -96,12 +114,19 @@ data class Transfer(val uri: String, val restore: Boolean, val review: Ledger? =
 data class BusinessState(
     val open: Boolean = false, val today: LocalDate, val pinned: LocalDate? = null,
     val setup: SetupDraft = SetupDraft(), val ledger: Ledger? = null, val report: DailyReport? = null,
+    val month: MonthView? = null, val monthFailed: Boolean = false,
     val page: BusinessPage = BusinessPage.Daily, val filter: Breakdown = Breakdown.All,
     val query: String = "", val editor: BusinessEditorState? = null, val transfer: Transfer? = null,
     val loading: Boolean = false, val failed: Boolean = false, val busy: Boolean = false, val message: String? = null,
 ) {
     /** The date of financial activity is never inherited from Day or Habits. */
     val date: LocalDate get() = pinned ?: today
+
+    /** Month navigation never projects future sales or includes an unelapsed day. */
+    val period: YearMonth get() = YearMonth.from(minOf(date, today))
+
+    /** Locks all days whose changes could invalidate any closed balance. */
+    val locked: Boolean get() = ledger?.lockedThrough?.let { date <= it } == true
 
     /** Selects just the open obligations requested on the dashboard, preserving due-date order. */
     fun debts(): List<Balance> = report?.debts.orEmpty().filter {

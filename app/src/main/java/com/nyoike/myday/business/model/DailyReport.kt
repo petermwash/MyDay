@@ -249,6 +249,17 @@ fun Ledger.report(date: LocalDate): DailyReport {
 fun Ledger.validate() {
     try {
         entries.total { Math.addExact(it.amount, it.cost) }
+        ensure(months.zipWithNext().all { (a, b) -> a.period < b.period }, "Duplicate or unordered months.")
+        for (record in months) {
+            val report = record.report
+            report.checkTotals()
+            ensure(record.revision > 0 && report.days == record.period.lengthOfMonth(), "Invalid monthly revision.")
+            record.receipt?.let {
+                ensure(record.closed && it.count > 0 && it.keep in listOf(0, 3, 6, 12) &&
+                    it.date > record.period.atEndOfMonth() && it.fingerprint.length == 64,
+                    "Invalid cleanup receipt.")
+            }
+        }
         report(entries.maxOfOrNull { it.date } ?: LocalDate.MIN)
     } catch (_: ArithmeticException) {
         throw LedgerIssue("The ledger exceeds the supported money range.")

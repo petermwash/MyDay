@@ -106,8 +106,8 @@ internal interface PlanDao {
  * a populated upgrade test. An unsupported schema must fail visibly without deleting data.
  */
 @Database(
-    entities = [PlanRow::class, HabitRow::class, RuleRow::class, LogRow::class, BusinessRow::class, EventRow::class],
-    version = 5, exportSchema = true,
+    entities = [PlanRow::class, HabitRow::class, RuleRow::class, LogRow::class, BusinessRow::class, EventRow::class, MonthRow::class],
+    version = 6, exportSchema = true,
 )
 internal abstract class PlannerDatabase : RoomDatabase() {
     /** Returns Room's generated implementation bound to this connection pool. */
@@ -194,13 +194,27 @@ internal abstract class PlannerDatabase : RoomDatabase() {
             }
         }
 
+        /** Adds durable monthly reports beside the unmodified version-five journal. */
+        val migration5To6 = object : Migration(5, 6) {
+            /** The composite key admits exactly one report per business and ISO calendar month. */
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE business_months (
+                        book TEXT NOT NULL, period TEXT NOT NULL, revision INTEGER NOT NULL,
+                        closed INTEGER NOT NULL, snapshot BLOB NOT NULL,
+                        PRIMARY KEY(book, period), FOREIGN KEY(book) REFERENCES business(id)
+                    )
+                """)
+            }
+        }
+
         /**
          * Creates a lazy database using the process [context]. Only tests override [name]
          * so their files can be reopened independently of the user's real planner.
          */
         fun open(context: Context, name: String = "planner.db"): PlannerDatabase =
             Room.databaseBuilder(context.applicationContext, PlannerDatabase::class.java, name)
-                .addMigrations(migration1To2, migration2To3, migration3To4, migration4To5)
+                .addMigrations(migration1To2, migration2To3, migration3To4, migration4To5, migration5To6)
                 .build()
     }
 }

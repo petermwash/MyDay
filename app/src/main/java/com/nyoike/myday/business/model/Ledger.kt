@@ -4,6 +4,7 @@ import java.io.Serializable
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
 import java.util.Currency
 import java.util.Locale
@@ -195,8 +196,11 @@ data class Entry(
  * An ordered snapshot of committed facts. Append order resolves ties on the same civil day.
  * @property business Currency, business clock and stock settings.
  * @property entries Insertion order, retained for link validation and backup reconciliation.
+ * @property months Completed reports in calendar order, including reviewed and cleaned periods.
  */
-data class Ledger(val business: Business, val entries: List<Entry> = emptyList())
+data class Ledger(
+    val business: Business, val entries: List<Entry> = emptyList(), val months: List<MonthRecord> = emptyList(),
+)
 
 /** Shared contract for the production Room adapter and deterministic ViewModel tests. */
 interface BusinessRepository {
@@ -209,6 +213,15 @@ interface BusinessRepository {
     /** Revalidates the entire timeline under a write lock before inserting an event exactly once. */
     suspend fun append(business: Business, entry: Entry)
 
-    /** Accepts a verified empty-store restore or extension of an identical prefix, never overwriting local events. */
+    /** Rebuilds changed prior periods using the business clock, with no closure or deletion. */
+    suspend fun consolidate()
+
+    /** Changes review state only for the exact journal and period the user saw. */
+    suspend fun review(expected: Ledger, period: YearMonth, close: Boolean)
+
+    /** Removes only eligible rows after the caller has decrypted and matched the selected backup. */
+    suspend fun clean(verified: Ledger, period: YearMonth, keep: Int)
+
+    /** Restores a new ledger, an identical prefix extension or receipt-matched detail without losing newer events. */
     suspend fun restore(ledger: Ledger)
 }

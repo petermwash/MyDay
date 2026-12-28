@@ -219,8 +219,11 @@ internal fun EventCard(
                             if (!history && balance != null && balance.remaining > 0) {
                                 TextButton(onClick = { actions.begin(EntryType.Settlement, row) }) { Text("Payment") }
                             }
-                            TextButton(onClick = { actions.begin(EntryType.Void, row) }) {
+                            val locked = book.lockedThrough?.let { minOf(row.date, row.coversFrom ?: row.date) <= it } == true
+                            if (!locked) TextButton(onClick = { actions.begin(EntryType.Void, row) }) {
                                 Text("Void entry", color = colors.error)
+                            } else if (history && row.type.split && !row.type.linked) {
+                                TextButton(onClick = { actions.begin(EntryType.Refund, row) }) { Text("Refund today") }
                             }
                         }
                     }

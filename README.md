@@ -28,7 +28,13 @@ Open **Business** beside the clock. Confirm **Services only**, **KES** and **Afr
 - Tap **More types** for borrowing, lending, opening debts and owner transactions. Tap a dashboard total to see its breakdown. **History** searches across dates and keeps the correction trail.
 - Use **Backup** to export an encrypted business file. Keep the passphrase separately. Read the [business guide](docs/business.md) for restore rules, limitations and worked examples.
 
-The `myday-phase-5` tag preserves the daily business ledger. The `myday-phase-4` tag preserves the first habit tracker. The `myday-phase-3` tag preserves Day before Habits. The `myday-phase-2` tag keeps the first Room version available for comparison. The `myday-phase-1` tag preserves the previous in-memory planner. The [Phase 0 record](docs/phase-0.md) describes the recovered build. The `myday-phase-0` tag keeps the original launcher available for comparison.
+## Review a month
+
+Open **Business → Month** for a month-to-date result, income and cost changes, category totals, margin, cash movement, best and worst recorded days, and outstanding balances. Use the arrows to review previous months. Reports catch up automatically in the business time zone. **Save text report** creates a readable, unencrypted summary.
+
+Closing is an explicit review. **Keep all** is the default. Optional cleanup requires a matching encrypted backup and a separate confirmation for each month. Read the [monthly report and recovery guide](docs/months.md) before removing detail.
+
+The `myday-phase-6` tag preserves monthly reports and optional cleanup. The `myday-phase-5` tag preserves the daily business ledger. The `myday-phase-4` tag preserves the first habit tracker. The `myday-phase-3` tag preserves Day before Habits. The `myday-phase-2` tag keeps the first Room version available for comparison. The `myday-phase-1` tag preserves the previous in-memory planner. The [Phase 0 record](docs/phase-0.md) describes the recovered build. The `myday-phase-0` tag keeps the original launcher available for comparison.
 
 ## Build on a development machine
 

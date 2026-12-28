@@ -4,6 +4,12 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.nyoike.myday.business.model.*
+import java.time.YearMonth
+import java.time.ZoneId
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -137,6 +143,54 @@ class BusinessInteractionTest {
             screen.onNodeWithTag("journal-search").performTextClearance()
             screen.onNodeWithText("Voided").assertExists()
             screen.onNodeWithText("Posted twice").assertExists()
+        }
+    }
+
+    /**
+     * Reopens a previous service month, reviews it from the real launcher, confirms
+     * retention defaults to keeping all, and reopens it without ever choosing a file.
+     * Launch before seeding so devices that suspend background test processes keep
+     * the fixture in the foreground. Only the isolated application's store is used.
+     */
+    @Test
+    fun reviewMonthlyReportAndKeepAllByDefault() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as PlannerTestApplication
+        val profile = SetupDraft().profile()
+        val month = YearMonth.now(ZoneId.of(profile.zone)).minusMonths(1)
+        val revenue = Entry("job", month.atDay(1), EntryType.Income, 500_000, "Repair")
+        val fare = Entry("trip", month.atEndOfMonth(), EntryType.Expense, 120_000, "Fare", "Transport")
+        ActivityScenario.launch(MainActivity::class.java).use {
+            runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+                kotlinx.coroutines.withTimeout(15_000) {
+                    app.business.create(profile)
+                    app.business.append(profile, revenue)
+                    app.business.append(profile, fare)
+                }
+            }
+            // Opening Business must itself catch up this newly populated prior month.
+            screen.onNodeWithText("Business").performClick()
+            await("Month")
+            screen.onNodeWithText("Month").performClick()
+            screen.onNodeWithContentDescription("Previous business month").performClick()
+            await("Review and close")
+            screen.onNodeWithTag("month-result").assertTextContains("KES 3,800.00")
+            screen.onNodeWithText("Transport").performScrollTo().assertIsDisplayed()
+            screen.onNodeWithText("Review and close").performScrollTo().performClick()
+            screen.onNodeWithText("Close month").performClick()
+            await("Keep all")
+            screen.onNodeWithText("Keep all").performScrollTo().assertIsSelected()
+            screen.onNodeWithText("+3 months").performScrollTo().performClick()
+            screen.onNodeWithText("This month is protected by your selection.").performScrollTo().assertIsDisplayed()
+            screen.onNodeWithText("Current only").performScrollTo().performClick()
+            screen.onNodeWithText("Choose backup for cleanup").performScrollTo().assertIsDisplayed()
+            screen.onNodeWithText("Reopen month").performScrollTo().performClick()
+            screen.onNodeWithText("Confirm reopening").performClick()
+            await("Month reopened")
+            val saved = runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+                kotlinx.coroutines.withTimeout(15_000) { requireNotNull(app.business.observe().first()) }
+            }
+            org.junit.Assert.assertEquals(listOf(revenue, fare), saved.entries)
+            org.junit.Assert.assertFalse(saved.months.single().closed)
         }
     }
 }

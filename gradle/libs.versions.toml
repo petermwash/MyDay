@@ -12,12 +12,14 @@ activityCompose = "1.13.0"
 kotlin = "2.2.21"
 ksp = "2.3.6"
 room = "2.8.5"
+work = "2.11.0"
 serialization = "1.8.1"
 datastore = "1.2.1"
 coroutines = "1.9.0"
 composeBom = "2026.02.01"
 
 [libraries]
+androidx-work-runtime = { module = "androidx.work:work-runtime", version.ref = "work" }
 androidx-datastore-preferences = { module = "androidx.datastore:datastore-preferences", version.ref = "datastore" }
 androidx-test-runner = { module = "androidx.test:runner", version.ref = "testRunner" }
 androidx-room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }

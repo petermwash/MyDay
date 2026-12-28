@@ -3,6 +3,9 @@ package com.nyoike.myday.business.data
 import androidx.room.*
 import com.nyoike.myday.business.model.*
 import java.time.LocalDate
+import java.time.Clock
+import java.time.YearMonth
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
@@ -23,7 +26,7 @@ internal data class BusinessRow(@PrimaryKey val id: String, val currency: String
  * defaults so an obligation cannot disappear underneath a payment.
  * @property id Unique replay key generated when the editor opens.
  * @property book Owning business identity.
- * @property sequence Zero-based insertion order for same-day operations and export.
+ * @property sequence Monotonic insertion order with possible gaps after cleanup for same-day operations and export.
  * @property day Business civil date as an epoch day.
  * @property kind Explicit event code, independent of enum order.
  * @property amount Face value in minor units.
@@ -60,14 +63,16 @@ internal data class EventRow(
  * do not promise insertion order.
  * @property profile Currency, time zone and stock settings for this ledger.
  * @property rows All retained transactions, including voided events.
+ * @property reports Completed reports in the same read transaction as their source entries.
  */
 internal data class BookRow(
     @Embedded val profile: BusinessRow,
     @Relation(parentColumn = "id", entityColumn = "book") val rows: List<EventRow>,
+    @Relation(parentColumn = "id", entityColumn = "book") val reports: List<MonthRow>,
 ) {
     /** Converts a single consistent snapshot to the UI-independent domain representation. */
     fun ledger() = Ledger(Business(profile.id, profile.currency, profile.zone, profile.stock),
-        rows.sortedBy { it.sequence }.map { it.event() })
+        rows.sortedBy { it.sequence }.map { it.event() }, reports.sortedBy { it.period }.map { it.record() })
 }
 
 /** Stores all profile values in the same row as the unique business identifier. */
@@ -101,6 +106,18 @@ internal interface BusinessDao {
     @Insert
     suspend fun insertEvent(row: EventRow)
 
+    /** A count could collide with an existing sequence when cleanup leaves gaps. */
+    @Query("SELECT COALESCE(MAX(sequence), -1) + 1 FROM ledger WHERE book = :book")
+    suspend fun nextSequence(book: String): Int
+
+    /** Replace the report for this calendar key, leaving all other periods untouched. */
+    @Upsert
+    suspend fun putMonth(row: MonthRow)
+
+    /** Removes one previously checked independent event, never a different business or planner row. */
+    @Query("DELETE FROM ledger WHERE book = :book AND id = :id")
+    suspend fun removeEvent(book: String, id: String): Int
+
     /** Accepts one setup exactly once, including retries after a lost acknowledgement. */
     @Transaction
     suspend fun setup(profile: BusinessRow) {
@@ -120,27 +137,54 @@ internal interface BusinessDao {
         val same = ledger.entries.find { it.id == event.id }
         if (same == event) return
         if (same != null) throw LedgerIssue("This entry was already saved with different details.")
+        ledger.checkUnlocked(event)
         ledger.copy(entries = ledger.entries + event).validate()
-        insertEvent(event.row(business, ledger.entries.size))
+        insertEvent(event.row(business, nextSequence(business.id)))
     }
 
     /**
-     * Restores an entire validated ledger into an empty store or appends an identical
-     * history's missing suffix. Older or divergent backups cannot remove local activity.
-     * Any invalid reference or disk error rolls back the profile and all rows together.
+     * Publishes calculations under a short write lock only if the full snapshot is
+     * still current. A competing posting or review forces a fresh calculation.
      */
+    @Transaction
+    suspend fun publish(expected: Ledger, changes: List<MonthRecord>) {
+        ensure(current()?.ledger() == expected, "The ledger changed. Refresh this month and try again.")
+        changes.forEach { putMonth(it.row(expected.business.id)) }
+    }
+
+    /**
+     * Rechecks the verified backup and the business clock under the same lock as
+     * deletion. The receipt is the last write. Cancellation or any failed insert
+     * rolls back every removal, leaving the original review and rows intact.
+     */
+    @Transaction
+    suspend fun prune(verified: Ledger, next: MonthRecord, clock: Clock) {
+        val local = current()?.ledger()
+        ensure(local == verified, "The backup no longer matches. Export a new backup and retry.")
+        val prior = verified.record(next.period) ?: throw LedgerIssue("Review this period again.")
+        val receipt = requireNotNull(next.receipt)
+        val today = verified.today(clock)
+        val rows = verified.removable(next.period)
+        ensure(prior.closed && prior.receipt == null && next.report == prior.report &&
+            prior.revision + 1 == next.revision && receipt.date == today &&
+            receipt.keep in listOf(0, 3, 6, 12) &&
+            next.period < YearMonth.from(today).minusMonths(receipt.keep.toLong()) &&
+            rows.isNotEmpty() && rows.size == receipt.count && LedgerBackup.fingerprint(rows) == receipt.fingerprint,
+            "The cleanup selection changed. Review the month and try again.")
+        val id = verified.business.id
+        rows.forEach { ensure(removeEvent(id, it.id) == 1, "Cleanup interrupted. Nothing was removed.") }
+        putMonth(next.row(id))
+    }
+
+    /** Restores journal facts and review records as a single non-destructive transaction. */
     @Transaction
     suspend fun importLedger(incoming: Ledger) {
         val local = current()?.ledger()
-        incoming.validate()
-        val size = local?.entries?.size ?: 0
+        val changes = local.restoreChange(incoming)
         if (local == null) insertProfile(incoming.business.row())
-        else if (local.business != incoming.business || local.entries != incoming.entries.take(size)) {
-            throw LedgerIssue("This backup differs from local history. Nothing was replaced.")
-        }
-        for (index in size until incoming.entries.size) {
-            insertEvent(incoming.entries[index].row(incoming.business, index))
-        }
+        var sequence = nextSequence(incoming.business.id)
+        changes.additions.forEach { insertEvent(it.row(incoming.business, sequence++)) }
+        changes.records.forEach { putMonth(it.row(incoming.business.id)) }
     }
 }
 
@@ -148,8 +192,11 @@ internal interface BusinessDao {
  * Maps one consistent on-device history for the Business ViewModel. Heavy mapping
  * and replay happen off the main dispatcher. Each mutation is one Room transaction.
  * @property dao Database access shared with the application and isolated test fixtures.
+ * @property clock Source of instants for rollover and the final retention check, injectable in tests.
  */
-internal class RoomBusinessRepository(private val dao: BusinessDao) : BusinessRepository {
+internal class RoomBusinessRepository(
+    private val dao: BusinessDao, private val clock: Clock = Clock.systemUTC(),
+) : BusinessRepository {
     /** Rejects inconsistent stored data instead of presenting a plausible but incorrect result. */
     override fun observe(): Flow<Ledger?> = dao.watch().map { it?.ledger()?.apply { validate() } }
         .flowOn(Dispatchers.Default)
@@ -159,6 +206,26 @@ internal class RoomBusinessRepository(private val dao: BusinessDao) : BusinessRe
 
     /** Delegates the balance check and append to a single serialized transaction. */
     override suspend fun append(business: Business, entry: Entry) = dao.post(business, entry)
+
+    /** Derives missed periods off the main thread before acquiring the publication lock. */
+    override suspend fun consolidate() = withContext(Dispatchers.Default) {
+        val ledger = dao.current()?.ledger() ?: return@withContext
+        ledger.validate()
+        val changes = ledger.pendingMonths(ledger.today(clock))
+        if (changes.isNotEmpty()) dao.publish(ledger, changes)
+    }
+
+    /** Reviews exactly the version presented to the user. No background caller closes a month. */
+    override suspend fun review(expected: Ledger, period: YearMonth, close: Boolean) = withContext(Dispatchers.Default) {
+        val change = expected.reviewChange(period, close, expected.today(clock))
+        dao.publish(expected, listOf(change))
+    }
+
+    /** Reconcile outside the transaction, then compare the verified full snapshot again inside it. */
+    override suspend fun clean(verified: Ledger, period: YearMonth, keep: Int) = withContext(Dispatchers.Default) {
+        val change = verified.cleanupChange(period, keep, verified.today(clock))
+        dao.prune(verified, change, clock)
+    }
 
     /** Passes the decrypted snapshot to the non-destructive import transaction. */
     override suspend fun restore(ledger: Ledger) = dao.importLedger(ledger)

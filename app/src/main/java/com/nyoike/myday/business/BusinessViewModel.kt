@@ -8,6 +8,7 @@ import com.nyoike.myday.business.model.*
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.YearMonth
 import java.util.UUID
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -50,8 +51,26 @@ class BusinessViewModel(
     /** Cancel a previous date projection so a slow calculation cannot replace a more recent date. */
     private var projection: Job? = null
 
+    /** A foreground fallback is independent of Android's periodic schedule and cannot block editing. */
+    private var catchUp: Job? = null
+
     init {
-        if (state.value.open) reload()
+        if (state.value.open) reload() else refreshMonths()
+    }
+
+    /** Retryable first-open, observation and business-midnight consolidation. A conflict leaves all entries intact. */
+    fun refreshMonths() {
+        catchUp?.cancel()
+        catchUp = viewModelScope.launch {
+            try {
+                repository.consolidate()
+                state.value = state.value.copy(monthFailed = false)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                state.value = state.value.copy(monthFailed = true)
+            }
+        }
     }
 
     /** Uses the confirmed business zone after setup, independent of device travel. */
@@ -64,7 +83,10 @@ class BusinessViewModel(
         val now = currentDay(state.value.ledger)
         if (now == state.value.today) return
         state.value = state.value.copy(today = now)
-        if (state.value.pinned == null && state.value.open) project()
+        if (state.value.open) {
+            refreshMonths()
+            if (state.value.pinned == null || state.value.page == BusinessPage.Month) project()
+        }
     }
 
     /** Opens on business today. Closing clears financial content and cancels the observer after navigation. */
@@ -75,7 +97,7 @@ class BusinessViewModel(
         saved["date"] = null
         saved["page"] = BusinessPage.Daily.name
         state.value = old.copy(open = open, page = BusinessPage.Daily, pinned = null, query = "",
-            filter = Breakdown.All, message = null, loading = open, ledger = null, report = null)
+            filter = Breakdown.All, message = null, loading = open, ledger = null, report = null, month = null)
         if (open) reload() else {
             observer?.cancel()
             projection?.cancel()
@@ -90,12 +112,31 @@ class BusinessViewModel(
         observer = viewModelScope.launch {
             flow { emitAll(repository.observe()) }.catch { failure ->
                 if (failure !is Exception || failure is CancellationException) throw failure
-                state.value = state.value.copy(loading = false, failed = true, ledger = null, report = null)
+                projection?.cancel()
+                state.value = state.value.copy(loading = false, failed = true, ledger = null, report = null, month = null)
             }.collect { ledger ->
-                state.value = state.value.copy(ledger = ledger, loading = false, today = currentDay(ledger))
+                val previous = state.value.ledger
+                val today = currentDay(ledger)
+                state.value = state.value.copy(ledger = ledger, loading = false, today = today, month = null)
                 project()
+                if (ledger != null && needsCatchUp(previous, ledger, today)) refreshMonths()
             }
         }
+    }
+
+    /**
+     * A normal current-month posting cannot change a completed report. Skip a full
+     * history scan in that common case. Backdated coverage, a void of an older bill,
+     * a multi-row import or an interrupted publication requires another pass.
+     */
+    private fun needsCatchUp(previous: Ledger?, next: Ledger, today: LocalDate): Boolean {
+        if (previous == null || state.value.monthFailed) return true
+        if (previous.entries == next.entries) return false
+        if (catchUp?.isActive == true || next.entries.size != previous.entries.size + 1 ||
+            next.entries.subList(0, previous.entries.size) != previous.entries) return true
+        val row = next.entries.last()
+        val start = today.withDayOfMonth(1)
+        return row.type == EntryType.Void || row.date < start || (row.coversFrom ?: row.date) < start
     }
 
     /** Recomputes only from the immutable journal. SQL is independent of date browsing and clock ticks. */
@@ -107,6 +148,10 @@ class BusinessViewModel(
         projection = viewModelScope.launch {
             val report = withContext(worker) { book.report(snapshot.date) }
             state.value = state.value.copy(report = report)
+            if (snapshot.page == BusinessPage.Month) {
+                val month = withContext(worker) { book.monthView(snapshot.period, snapshot.today) }
+                state.value = state.value.copy(month = month)
+            }
         }
     }
 
@@ -114,14 +159,18 @@ class BusinessViewModel(
     fun choose(day: LocalDate?) {
         if (day != null && day.year !in 1..9999) return
         saved["date"] = day?.toEpochDay()
-        state.value = state.value.copy(pinned = day, filter = Breakdown.All)
+        state.value = state.value.copy(pinned = day, filter = Breakdown.All, month = null)
         project()
     }
 
     /** Changes the displayed breakdown without rewriting or requerying financial facts. */
     fun page(page: BusinessPage, filter: Breakdown = Breakdown.All) {
         saved["page"] = page.name
+        val changed = state.value.page != page
         state.value = state.value.copy(page = page, filter = filter)
+        if (changed && page == BusinessPage.Month) {
+            if (state.value.date > state.value.today) choose(null) else project()
+        }
     }
 
     /** Keeps transient search terms out of disk-backed saved state. */
@@ -168,9 +217,19 @@ class BusinessViewModel(
         val current = state.value
         val book = current.ledger ?: return
         if (current.busy || current.editor != null || current.transfer != null || type.linked != (original != null)) return
-        if (current.date > current.today && (current.page != BusinessPage.History || type != EntryType.Void)) return
-        val date = if (type == EntryType.Void) requireNotNull(original).date
-            else maxOf(current.date, original?.date ?: current.date)
+        if (current.date > current.today && current.page != BusinessPage.History) return
+        val boundary = book.lockedThrough
+        if (type == EntryType.Void && boundary != null && original != null &&
+            minOf(original.date, original.coversFrom ?: original.date) <= boundary) {
+            state.value = current.copy(message = "Reopen the month before voiding this entry.")
+            return
+        }
+        if (current.locked && original == null) return
+        val date = when {
+            type == EntryType.Void -> requireNotNull(original).date
+            current.locked || current.page == BusinessPage.History -> current.today
+            else -> maxOf(current.date, original?.date ?: current.date)
+        }
         val balance = current.report?.balances?.get(original?.id)
         val amount = when (type) {
             EntryType.Void -> book.business.input(requireNotNull(original).amount)
@@ -220,9 +279,26 @@ class BusinessViewModel(
         }
     }
 
+    /** Submits the exact reviewed snapshot. A concurrent edit forces another review before any state change. */
+    fun review(expected: Ledger, period: YearMonth, close: Boolean) {
+        command("Couldn’t update this month. Retry from the report.") {
+            repository.review(expected, period, close)
+            state.value = state.value.copy(message = if (close) "Month closed" else "Month reopened")
+        }
+    }
+
+    /** Writes only the selected human-readable summary to an explicitly chosen document. */
+    fun saveReport(uri: String, view: MonthView) {
+        val business = state.value.ledger?.business ?: return
+        command("Couldn’t save the report. Choose a new file and retry.") {
+            files.writeReport(uri, view.readable(business))
+            state.value = state.value.copy(message = "Report saved")
+        }
+    }
+
     /** Opens a password prompt only after the system picker has returned a concrete document. */
-    fun document(uri: String, restore: Boolean) {
-        if (!state.value.busy) state.value = state.value.copy(transfer = Transfer(uri, restore), message = null)
+    fun document(uri: String, restore: Boolean, cleanup: CleanupRequest? = null) {
+        if (!state.value.busy) state.value = state.value.copy(transfer = Transfer(uri, restore, cleanup = cleanup), message = null)
     }
 
     /** Drops the decrypted review from memory without ever committing it. */
@@ -233,17 +309,35 @@ class BusinessViewModel(
     /**
      * Consumes a transient passphrase supplied by the dialog. A read prepares an
      * in-memory preview only. A write acknowledges success after the provider closes.
+     * Cleanup additionally requires [confirmRemoval] from a fresh recordkeeping
+     * acknowledgement and exact agreement between the decrypted file and Room.
      * Always wipe the supplied character buffer, including on cancellation.
      */
-    fun transfer(password: CharArray) {
+    fun transfer(password: CharArray, confirmRemoval: Boolean = false) {
         val file = state.value.transfer
-        if (file == null || state.value.busy) {
+        if (file == null || state.value.busy || file.cleanup != null && !confirmRemoval) {
             password.fill(' ')
             return
         }
-        command(if (file.restore) "Check the passphrase and backup file." else "Backup failed. Choose a new file and retry.") {
+        val failure = when {
+            file.cleanup != null -> "Cleanup failed. Check the file and passphrase. All entries are retained."
+            file.restore -> "Check the passphrase and backup file."
+            else -> "Backup failed. Choose a new file and retry."
+        }
+        command(failure) {
             try {
-                if (file.restore) {
+                if (file.cleanup != null) {
+                    val request = file.cleanup
+                    val verified = files.read(file.uri, password)
+                    val matches = withContext(worker) {
+                        verified == state.value.ledger &&
+                            verified.record(request.period)?.revision == request.revision &&
+                            verified.removable(request.period).size == request.count
+                    }
+                    ensure(matches, "The backup doesn’t match. Export a new encrypted backup first.")
+                    repository.clean(verified, request.period, request.keep)
+                    state.value = state.value.copy(transfer = null, message = "Cleanup complete · monthly report retained")
+                } else if (file.restore) {
                     val incoming = files.read(file.uri, password)
                     state.value = state.value.copy(transfer = file.copy(review = incoming, error = null))
                 } else {

@@ -7,6 +7,7 @@ import com.nyoike.myday.day.data.RoomPlannerRepository
 import com.nyoike.myday.day.model.PlannerRepository
 import com.nyoike.myday.habits.data.RoomHabitRepository
 import com.nyoike.myday.business.data.RoomBusinessRepository
+import com.nyoike.myday.business.data.scheduleMonthReports
 import com.nyoike.myday.business.model.BusinessRepository
 import com.nyoike.myday.habits.model.HabitRepository
 
@@ -19,6 +20,21 @@ import com.nyoike.myday.habits.model.HabitRepository
  * the interaction suite cannot seed, edit or clear someone's personal schedule.
  */
 open class MyDayApplication : Application() {
+    /** Isolated test applications never schedule production work or use a pre-existing worker. */
+    open val backgroundReports: Boolean = true
+
+    /** Schedule an offline catch-up once per install. Foreground refresh survives scheduler unavailability. */
+    override fun onCreate() {
+        super.onCreate()
+        if (backgroundReports) {
+            try {
+                scheduleMonthReports(this)
+            } catch (_: IllegalStateException) {
+                // Business still refreshes on launch and rollover if the scheduler cannot initialize.
+            }
+        }
+    }
+
     /** Separate appearance preferences keep theme changes independent of Room invalidation. */
     open val appearance: AppearanceStore? by lazy { AppearanceStore(this) }
 

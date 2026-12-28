@@ -4,6 +4,8 @@ Open **Business** on [Day](screenshots/phase-5/business-shortcut.png). The short
 
 [Daily in light mode](screenshots/phase-5/business-light.png) · [Dark mode](screenshots/phase-5/business-dark.png) · [Debts](screenshots/phase-5/business-debts.png) · [Rent](screenshots/phase-5/business-rent.png) · [200% text](screenshots/phase-5/business-large.png)
 
+See [monthly results, review, retention and recovery](months.md) for the Month tab.
+
 ## Record a day
 
 The business date follows Nairobi time by default, even if you browse another date in Day or travel. Tap the date to jump, use the arrows for adjacent days and tap **Today** to resume following the business clock. Future dates are read-only. Expense coverage and payment deadlines can extend into the future.
@@ -46,7 +48,7 @@ The ledger is stored locally in the same private Room file as Day and Habits. Re
 
 Choose **Backup**, then **Export encrypted backup**. Pick a location, enter a passphrase of at least 12 characters twice and wait for confirmation. Keep the passphrase separately. There is no recovery key. The selected document provider controls where the file is stored. This file covers Business only. A failed or cancelled save can leave an empty or incomplete document. Keep an earlier working backup.
 
-To restore, choose **Restore backup**, select the file, enter its passphrase and review its currency, zone and event count. Only **Confirm restore** writes data. An empty installation can receive the full ledger. An existing installation accepts an exact replay or a longer file beginning with the same profile and identical local events in the same order. Older or divergent records cannot replace local history. MyDay does not merge unrelated ledgers.
+To restore, choose **Restore backup**, select the file, enter its passphrase and review its currency, zone and event count. Only **Confirm restore** writes data. An empty installation can receive the full ledger. An existing installation accepts an exact replay or a longer file beginning with the same profile and identical local events in the same order. Older or divergent records cannot replace local history. After cleanup an older verified file can also [restore matching detail](months.md#recover-detail). MyDay does not merge unrelated ledgers.
 
 [LedgerBackup](../app/src/main/java/com/nyoike/myday/business/data/LedgerBackup.kt) uses a versioned binary format with a 16 MiB encrypted-body limit. It authenticates before decoding, checks event links and recomputes cumulative totals and closing balances. It uses the platform's [AES-GCM implementation](https://developer.android.com/privacy-and-security/cryptography) and a fresh salt and nonce per file. Password derivation uses PBKDF2-HMAC-SHA256 with 600,000 iterations, following the [OWASP work factor guidance](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html). There is no extra application-level encryption of the Room database itself.
 
@@ -70,7 +72,7 @@ To restore, choose **Restore backup**, select the file, enter its passphrase and
 - The upgrade tests preserved an overnight plan through versions 1 to 5 and a populated planner and habit log through versions 4 to 5. The tests used disposable databases.
 - The backup test used the Android content resolver and a private temporary file to export and decrypt a ledger, restore into Room, reopen it and verify the remaining debt. Manual selection of an external document provider, TalkBack and a full device reboot remain release checks.
 
-Monthly reports and any optional cleanup belong to Phase 6. Phase 5 retains all itemized transactions.
+[Phase 6](months.md) adds monthly consolidation and optional cleanup. Keeping every entry remains the default.
 
 ### Repeating the Android checks
 

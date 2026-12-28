@@ -431,4 +431,56 @@ class DayRenderingTest {
         capture("business-large")
         screen.onNodeWithText("Owed to me").performScrollTo().assertIsDisplayed()
     }
+
+    /** The prior and selected months have comparable recorded days and a real cost allocation. */
+    private fun monthState(): BusinessState {
+        val today = now.toLocalDate()
+        val period = java.time.YearMonth.from(today)
+        val earlier = period.minusMonths(1).atDay(1)
+        val book = Ledger(SetupDraft(id = "monthly").profile(), listOf(
+            Entry("old", earlier, EntryType.Income, 4_200_000, "Design"),
+            Entry("service", period.atDay(2), EntryType.Income, 1_450_000, "Consulting", cash = 450_000,
+                party = "Client", due = period.atDay(12)),
+            Entry("early", period.atDay(8), EntryType.Income, 1_100_000, "Support"),
+            Entry("mid", period.atDay(11), EntryType.Income, 1_200_000, "Setup"),
+            Entry("followup", period.atDay(25), EntryType.Income, 680_000, "Consulting"),
+            Entry("last", period.atDay(27), EntryType.Income, 570_000, "Maintenance"),
+            Entry("cost", period.atDay(1), EntryType.Expense, 580_000, "Office", "Rent",
+                coversFrom = period.atDay(1), coversTo = today),
+            Entry("service2", period.atDay(17), EntryType.Income, 1_250_000, "Coaching"),
+            Entry("travel", period.atDay(20), EntryType.Expense, 170_000, "Bus fare", "Transport"),
+        ))
+        return BusinessState(open = true, today = today, ledger = book, report = book.report(today),
+            page = BusinessPage.Month, month = book.monthView(period, today))
+    }
+
+    /** Captures the result in both themes and checks the scroll path into cost and overdue information. */
+    @Test
+    fun monthDashboardAndCostBreakdown() {
+        val dark = mutableStateOf(false)
+        val state = monthState()
+        screen.setContent { MyDayTheme(dark.value) {
+            BusinessScreen(state, dark.value, BusinessActions()) { dark.value = it }
+        } }
+        screen.onNodeWithTag("month-result").assertTextContains("KES 55,000.00")
+        capture("month-light")
+        screen.onNodeWithContentDescription("Use dark theme").performClick()
+        capture("month-dark")
+        screen.onNodeWithText("Cost breakdown").performScrollTo().assertIsDisplayed()
+        screen.onNodeWithText("Transport").performScrollTo().assertIsDisplayed()
+        capture("month-costs")
+        screen.onNodeWithText("Overdue to me · KES 10,000.00").performScrollTo().assertIsDisplayed()
+    }
+
+    /** At twice the default text scale the report and file controls still have a reachable scroll path. */
+    @Test
+    @Config(qualifiers = "w320dp-h740dp-normal-mdpi", fontScale = 2f)
+    fun monthlyLargeText() {
+        val state = monthState()
+        screen.setContent { MyDayTheme(true) { BusinessScreen(state, true, BusinessActions()) {} } }
+        screen.onNodeWithTag("month-result").performScrollTo().assertIsDisplayed()
+        capture("month-large")
+        screen.onNodeWithText("Save text report").performScrollTo().assertIsDisplayed()
+        screen.onNodeWithText("Review and close").assertDoesNotExist()
+    }
 }

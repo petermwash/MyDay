@@ -35,6 +35,7 @@ For example, a 23:30–00:30 activity appears twice with one ID. Changing comple
 | [3](../app/schemas/com.nyoike.myday.day.data.PlannerDatabase/3.json) | Phase 3 adds nullable `startOffset` and `endOffset` in seconds east of UTC. A task deadline uses the start field. Existing rows retain all original fields and have no invented occurrence. |
 | [4](../app/schemas/com.nyoike.myday.day.data.PlannerDatabase/4.json) | Phase 4 adds habit identities, dated rules and daily observations. The [Habits guide](habits.md#architecture-and-storage) describes the transaction checks. |
 | [5](../app/schemas/com.nyoike.myday.day.data.PlannerDatabase/5.json) | Phase 5 adds one business profile and an append-only journal. Dated events, settlement links, correction history and coverage boundaries share the same local database. |
+| [6](../app/schemas/com.nyoike.myday.day.data.PlannerDatabase/6.json) | Phase 6 adds versioned monthly reports and cleanup receipts. [Optional cleanup](months.md#optional-cleanup) can remove only independent, fully paid cash entries in a reviewed period. |
 
 Keep all schema exports in Git. For the next change, increment the Room version, register a preserving migration on the production builder, export the new schema and exercise the path with populated older files. There is no destructive fallback. The [Room migration guide](https://developer.android.com/training/data-storage/room/migrating-db-versions) describes the schema export and validation workflow.
 

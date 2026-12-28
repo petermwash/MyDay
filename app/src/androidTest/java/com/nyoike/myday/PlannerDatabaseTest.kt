@@ -1,6 +1,8 @@
 package com.nyoike.myday
 
 import android.content.pm.ApplicationInfo
+import androidx.activity.ComponentActivity
+import androidx.test.core.app.ActivityScenario
 import androidx.core.net.toUri
 import androidx.room.testing.MigrationTestHelper
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -197,6 +199,7 @@ class PlannerDatabaseTest {
         migrations.runMigrationsAndValidate(file, 3, true, PlannerDatabase.migration2To3).close()
         migrations.runMigrationsAndValidate(file, 4, true, PlannerDatabase.migration3To4).close()
         migrations.runMigrationsAndValidate(file, 5, true, PlannerDatabase.migration4To5).close()
+        migrations.runMigrationsAndValidate(file, 6, true, PlannerDatabase.migration5To6).close()
         withDatabase { db ->
             val store = RoomPlannerRepository(db.plans())
             val task = PlanItem("task", day, "Order", due = LocalTime.of(1, 15), zoneId = null)
@@ -384,24 +387,38 @@ class PlannerDatabaseTest {
      */
     @Test
     fun encryptedDocumentRestoresLinkedPayments() {
-        val document = File.createTempFile("ledger-", ".myday", context.cacheDir)
-        val password = UUID.randomUUID().toString().toCharArray()
         val bill = Entry("sale", day, EntryType.Income, 10_000, "Service", cash = 0, party = "Client")
         val paid = Entry("paid", day.plusDays(1), EntryType.Settlement, 6_000, "Receipt", source = bill.id)
         val expected = Ledger(SetupDraft().profile(), listOf(bill, paid))
+        val restored = verifiedDocument(expected)
+        withDatabase { db -> RoomBusinessRepository(db.business()).restore(restored) }
+        withDatabase { db ->
+            val actual = requireNotNull(RoomBusinessRepository(db.business()).observe().first())
+            assertEquals(expected, actual)
+            assertEquals(4_000L, actual.report(paid.date).receivable)
+            assertEquals(0L, actual.report(paid.date).profit)
+        }
+    }
+
+    /**
+     * Exercise both real document streams in the foreground, like the app's backup
+     * dialog. An empty debug Activity prevents background suspension without opening
+     * personal storage. Key derivation runs outside the database timeout and uses
+     * the production work factor on both the host and slower physical devices.
+     */
+    private fun verifiedDocument(expected: Ledger): Ledger {
+        val document = File.createTempFile("ledger-", ".myday", context.cacheDir)
+        val password = UUID.randomUUID().toString().toCharArray()
         try {
-            val restored = runBlocking(Dispatchers.IO) {
-                val files = AndroidLedgerFiles(context.contentResolver)
-                val uri = document.toUri().toString()
-                files.export(uri, expected, password)
-                files.read(uri, password)
-            }
-            withDatabase { db -> RoomBusinessRepository(db.business()).restore(restored) }
-            withDatabase { db ->
-                val actual = requireNotNull(RoomBusinessRepository(db.business()).observe().first())
-                assertEquals(expected, actual)
-                assertEquals(4_000L, actual.report(paid.date).receivable)
-                assertEquals(0L, actual.report(paid.date).profit)
+            return ActivityScenario.launch(ComponentActivity::class.java).use {
+                runBlocking(Dispatchers.IO) {
+                    withTimeout(120_000) {
+                        val files = AndroidLedgerFiles(context.contentResolver)
+                        val uri = document.toUri().toString()
+                        files.export(uri, expected, password)
+                        files.read(uri, password).also { assertEquals(expected, it) }
+                    }
+                }
             }
         } finally {
             password.fill(' ')
@@ -433,6 +450,162 @@ class PlannerDatabaseTest {
             assertEquals(full, reopened)
             assertEquals(2_000L, reopened.report(day.plusDays(2)).payable)
             assertEquals(3_333L, reopened.report(day.plusDays(2)).expenses)
+        }
+    }
+
+    /** The readable export is a UTF-8 summary. It omits customer names and individual service descriptions. */
+    @Test
+    fun savedMonthlyReportContainsOnlySummaryData() {
+        val month = java.time.YearMonth.of(2025, 1)
+        val entry = Entry("id", month.atDay(8), EntryType.Income, 90_000, "Private repair",
+            cash = 80_000, party = "Private customer")
+        val ledger = Ledger(SetupDraft().profile(), listOf(entry))
+        val view = ledger.monthView(month, month.atEndOfMonth())
+        val file = File.createTempFile("monthly-", ".txt", context.cacheDir)
+        try {
+            runBlocking(Dispatchers.IO) {
+                AndroidLedgerFiles(context.contentResolver).writeReport(file.toUri().toString(), view.readable(ledger.business))
+            }
+            val text = file.readText()
+            assertTrue(text.contains("Profit · KES 900.00"))
+            assertTrue(text.contains("KES 100.00"))
+            assertFalse(text.contains("Private"))
+        } finally {
+            file.delete()
+        }
+    }
+
+    /** Migrates real Phase 5 credit and a linked payment. The month can be rebuilt without reseeding anything. */
+    @Test
+    fun monthMigrationRetainsAllPhaseFiveLinks() {
+        val date = LocalDate.of(2024, 12, 31)
+        migrations.createDatabase(file, 5).use { old ->
+            old.execSQL("INSERT INTO business (id,currency,zone,stock) VALUES ('book','KES','Africa/Nairobi',0)")
+            old.execSQL("""INSERT INTO ledger (id,book,sequence,day,kind,amount,note,category,cash,party,cost)
+                VALUES ('job','book',0,?,'income',500000,'Work','Income',300000,'Customer',0)""",
+                arrayOf(date.toEpochDay()))
+            old.execSQL("""INSERT INTO ledger (id,book,sequence,day,kind,amount,note,category,party,cost,source)
+                VALUES ('pay','book',1,?,'settlement',200000,'Receipts','Income','Customer',0,'job')""",
+                arrayOf(date.plusDays(1).toEpochDay()))
+        }
+        withDatabase { db ->
+            val store = RoomBusinessRepository(db.business(), monthClock)
+            val migrated = requireNotNull(store.observe().first())
+            assertTrue(migrated.months.isEmpty())
+            assertEquals("job", migrated.entries.last().source)
+            repeat(2) { store.consolidate() }
+            val reports = requireNotNull(store.observe().first()).months
+            assertEquals(listOf(1L, 1L), reports.map { it.revision })
+            assertEquals(200_000L, reports.first().report.closing.receivable)
+            assertEquals(200_000L, reports.last().report.opening.receivable)
+            assertEquals(0L, reports.last().report.profit)
+            assertEquals(0L, reports.last().report.closing.receivable)
+        }
+    }
+
+    /** The wall clock is in UTC. In Nairobi January just ended, so January is eligible for review. */
+    private val monthClock = java.time.Clock.fixed(java.time.Instant.parse("2025-01-31T21:00:00Z"),
+        java.time.ZoneOffset.UTC)
+
+    /**
+     * Provisional reports update on edits. Stale close, old backup, current retention
+     * and backdated coverage must all be rejected. A closed sale can still be settled
+     * next month, and recovering removed details leaves those later payments intact.
+     */
+    @Test
+    fun monthlyCleanupAndRecoveryPreserveLaterPaymentsAndPlans() {
+        val period = java.time.YearMonth.of(2025, 1)
+        val first = period.atDay(1)
+        val next = period.plusMonths(1).atDay(1)
+        val profile = SetupDraft().profile()
+        val service = Entry("work", first, EntryType.Income, 50_000, "Job", party = "Client", cash = 10_000)
+        val fare = Entry("fare", first, EntryType.Expense, 500, "Fare")
+        val rent = Entry("rent", first, EntryType.Expense, 3_200, "Shared", coversFrom = first, coversTo = next)
+        val fee = fare.copy(id = "fee", note = "Fee")
+        val payment = Entry("p", next, EntryType.Settlement, 20_000, "Transfer", source = service.id)
+        lateinit var backup: Ledger
+        withDatabase { db ->
+            RoomPlannerRepository(db.plans()).commit(PlanChange(null, shift))
+            RoomHabitRepository(db.habits()).revise("habit", null, HabitRule(first, "Walk", goal = Goal.Build, target = 1))
+            val store = RoomBusinessRepository(db.business(), monthClock)
+            store.create(profile)
+            listOf(service, fare, rent).forEach { store.append(profile, it) }
+            store.consolidate()
+            val old = requireNotNull(store.observe().first())
+            store.append(profile, fee)
+            assertTrue(runCatching { store.review(old, period, true) }.exceptionOrNull() is LedgerIssue)
+            store.consolidate()
+            val revised = requireNotNull(store.observe().first())
+            assertEquals(2L, revised.months.single().revision)
+            store.review(revised, period, true)
+            val closed = requireNotNull(store.observe().first())
+            assertTrue(runCatching { store.append(profile, fare.copy(id = "late")) }.exceptionOrNull() is LedgerIssue)
+            assertTrue(runCatching { store.append(profile, rent.copy(id = "overlap", date = next)) }
+                .exceptionOrNull() is LedgerIssue)
+            assertTrue(runCatching { store.clean(closed, period, 3) }.exceptionOrNull() is LedgerIssue)
+            store.append(profile, payment)
+            assertTrue(runCatching { store.clean(closed, period, 0) }.exceptionOrNull() is LedgerIssue)
+            backup = requireNotNull(store.observe().first())
+        }
+        val verified = verifiedDocument(backup)
+        withDatabase { db ->
+            val store = RoomBusinessRepository(db.business(), monthClock)
+            store.clean(verified, period, 0)
+            assertTrue(runCatching { store.clean(verified, period, 0) }.exceptionOrNull() is LedgerIssue)
+        }
+        withDatabase { db ->
+            val store = RoomBusinessRepository(db.business(), monthClock)
+            val trimmed = requireNotNull(store.observe().first())
+            assertEquals(listOf(service, rent, payment), trimmed.entries)
+            assertEquals(2, trimmed.months.single().receipt!!.count)
+            assertEquals(backup.months.single().report, trimmed.monthView(period, next).report)
+            assertEquals(20_000L, trimmed.report(next).receivable)
+            assertEquals(100L, trimmed.report(next).expenses)
+            assertEquals(shift, RoomPlannerRepository(db.plans()).observe(day).first().single())
+            assertEquals(1, RoomHabitRepository(db.habits()).observe().first().size)
+            val refund = Entry("return", next, EntryType.Refund, 5_000, "Later credit", source = service.id, cash = 0)
+            store.append(profile, refund)
+            store.restore(backup)
+            val recovered = requireNotNull(store.observe().first())
+            assertEquals(backup.entries.toSet() + refund, recovered.entries.toSet())
+            assertNull(recovered.months.single().receipt)
+            assertEquals(15_000L, recovered.report(next).receivable)
+            assertEquals(backup.report(first).profit, recovered.report(first).profit)
+            store.review(recovered, period, false)
+            store.append(profile, fare.copy(id = "corrected"))
+            store.consolidate()
+            assertFalse(requireNotNull(store.observe().first()).months.single().closed)
+        }
+    }
+
+    /**
+     * Forces SQLite to abort the second deletion. Both the first deletion and the
+     * receipt must roll back. A later clean attempt can use the same verified file.
+     */
+    @Test
+    fun interruptedCleanupRollsBackRowsAndReceipt() {
+        val period = java.time.YearMonth.of(2025, 1)
+        val profile = SetupDraft().profile()
+        lateinit var before: Ledger
+        withDatabase { db ->
+            val store = RoomBusinessRepository(db.business(), monthClock)
+            store.create(profile)
+            for (id in listOf("first", "second")) {
+                store.append(profile, Entry(id, period.atDay(1), EntryType.Income, 100, "Work"))
+            }
+            store.consolidate()
+            store.review(requireNotNull(store.observe().first()), period, true)
+            before = requireNotNull(store.observe().first())
+            db.openHelper.writableDatabase.execSQL("""CREATE TRIGGER simulate_failure BEFORE DELETE ON ledger
+                WHEN OLD.id='second' BEGIN SELECT RAISE(ABORT, 'test interruption'); END""")
+            assertTrue(runCatching { store.clean(before, period, 0) }.isFailure)
+        }
+        withDatabase { db ->
+            val store = RoomBusinessRepository(db.business(), monthClock)
+            assertEquals(before, store.observe().first())
+            db.openHelper.writableDatabase.execSQL("DROP TRIGGER simulate_failure")
+            store.clean(before, period, 0)
+            assertTrue(requireNotNull(store.observe().first()).entries.isEmpty())
         }
     }
 }

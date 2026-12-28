@@ -28,6 +28,7 @@ import com.nyoike.myday.day.ThemeToggle
 import com.nyoike.myday.day.blockWhen
 import com.nyoike.myday.ui.theme.*
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import kotlin.math.hypot
 
@@ -104,12 +105,19 @@ internal fun BusinessScreen(state: BusinessState, dark: Boolean, actions: Busine
                     Column(Modifier.weight(1f)) {
                         BusinessPages(state, book, actions, gradient)
                     }
-                    if (state.page != BusinessPage.History) {
-                        Button(onClick = { actions.begin(EntryType.Income, null) },
+                    if (state.page == BusinessPage.Daily || state.page == BusinessPage.Debts) {
+                        Button(onClick = {
+                            if (state.locked) actions.page(BusinessPage.Month, Breakdown.All)
+                            else actions.begin(EntryType.Income, null)
+                        },
                             enabled = !state.busy && state.date <= state.today && state.report != null,
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
                                 .heightIn(min = 52.dp)) {
-                            Text(if (state.date > state.today) "Future date · Read only" else "+ Entry",
+                            Text(when {
+                                state.date > state.today -> "Future date · Read only"
+                                state.locked -> "Closed period · View month"
+                                else -> "+ Entry"
+                            },
                                 fontWeight = FontWeight.Bold)
                         }
                     }
@@ -157,12 +165,24 @@ private fun BusinessPages(state: BusinessState, book: Ledger, actions: BusinessA
                         FilterChip(page == tab, onClick = { actions.page(tab, Breakdown.All) }, label = { Text(tab.label) })
                     }
                 }
-                if (page != BusinessPage.History) BusinessDate(state.date, state.today, actions.date)
+                if (page == BusinessPage.Month) MonthPicker(state.period, state.today, actions.date)
+                else if (page != BusinessPage.History) BusinessDate(state.date, state.today, actions.date)
             }
             if (report == null) {
                 item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             } else when (page) {
-                BusinessPage.Daily -> {
+                BusinessPage.Month -> item {
+                    val month = state.month
+                    if (month == null || month.report.period != state.period) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    else MonthPanel(month, state, book, actions, gradient)
+                }
+                BusinessPage.Daily -> if (book.record(YearMonth.from(report.date))?.receipt != null) {
+                    item {
+                        Text("Daily detail was cleaned up. The full monthly result is still available.",
+                            color = colors.onBackground)
+                        TextButton(onClick = { actions.page(BusinessPage.Month, Breakdown.All) }) { Text("View month") }
+                    }
+                } else {
                     item { DailySummary(report, book.business, actions, gradient) }
                     item { BreakdownHeader(state.filter, page, actions) }
                     val rows = report.active.asReversed().filter { state.filter.includes(report.daily.getValue(it.id)) }
@@ -184,6 +204,10 @@ private fun BusinessPages(state: BusinessState, book: Ledger, actions: BusinessA
                     }
                 }
                 BusinessPage.History -> {
+                    if (book.months.any { it.receipt != null }) item {
+                        Text("History includes retained entries only. See Month for cleaned periods.",
+                            color = colors.onSurfaceVariant)
+                    }
                     item {
                         OutlinedTextField(state.query, actions.search, singleLine = true,
                             label = { Text("Search all dates") }, modifier = Modifier.fillMaxWidth().testTag("journal-search"),

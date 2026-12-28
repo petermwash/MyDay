@@ -19,6 +19,9 @@ interface LedgerFiles {
     /** Writes one encrypted snapshot. A failed stream close must fail the operation too. */
     suspend fun export(uri: String, ledger: Ledger, password: CharArray)
 
+    /** Saves a user-requested readable summary. The UI discloses that this file is unencrypted. */
+    suspend fun writeReport(uri: String, text: String)
+
     /** Decrypts and validates into memory for review, without changing the database. */
     suspend fun read(uri: String, password: CharArray): Ledger
 }
@@ -33,6 +36,12 @@ internal class AndroidLedgerFiles(private val resolver: ContentResolver) : Ledge
         val bytes = LedgerBackup.encode(ledger, password)
         val stream = resolver.openOutputStream(uri.toUri(), "wt") ?: throw IOException()
         stream.use { it.write(bytes) }
+    }
+
+    /** Write a UTF-8 report to a newly selected document and wait for a successful close. */
+    override suspend fun writeReport(uri: String, text: String) = withContext(Dispatchers.IO) {
+        val stream = resolver.openOutputStream(uri.toUri(), "wt") ?: throw IOException()
+        stream.bufferedWriter(Charsets.UTF_8).use { it.write(text) }
     }
 
     /** Reads a bounded file off the UI thread, closing the provider stream on every exit. */
@@ -52,6 +61,9 @@ internal object LedgerBackup {
     /** Four bytes spelling MDB followed by format version one. Unsupported versions fail closed. */
     private const val HEADER = 0x4D444201
 
+    /** Version two appends monthly records inside the authenticated body. Version one stays readable. */
+    private const val MONTH_HEADER = 0x4D444202
+
     /** Bound memory before decryption or allocation from provider-supplied lengths. */
     private const val MAX_BYTES = 16 * 1024 * 1024
 
@@ -62,7 +74,7 @@ internal object LedgerBackup {
      * Derives a per-file key and binds the version header to the authentication tag.
      * Password material is cleared from the key specification even on provider errors.
      */
-    private fun cipher(mode: Int, password: CharArray, salt: ByteArray, nonce: ByteArray): Cipher {
+    private fun cipher(mode: Int, password: CharArray, salt: ByteArray, nonce: ByteArray, header: Int): Cipher {
         val spec = PBEKeySpec(password, salt, 600_000, 256)
         val key = try {
             SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
@@ -72,7 +84,7 @@ internal object LedgerBackup {
         return try {
             Cipher.getInstance("AES/GCM/NoPadding").apply {
                 init(mode, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))
-                updateAAD(byteArrayOf(0x4D, 0x44, 0x42, 1))
+                updateAAD(byteArrayOf(0x4D, 0x44, 0x42, header.toByte()))
             }
         } finally {
             key.fill(0)
@@ -101,6 +113,40 @@ internal object LedgerBackup {
             report.receivable, report.payable, report.stock, report.owner)
     }
 
+    /** Fixed event encoding shared by backup and the receipt used to recover removed details. */
+    private fun writeEntry(out: DataOutputStream, row: Entry) {
+        out.writeUTF(row.id)
+        out.writeLong(row.date.toEpochDay())
+        out.writeUTF(row.type.code)
+        out.writeLong(row.amount)
+        out.writeUTF(row.note)
+        out.writeUTF(row.category)
+        out.optional(row.cash)
+        out.writeUTF(row.party)
+        out.optional(row.due?.toEpochDay())
+        out.writeLong(row.cost)
+        out.writeUTF(row.source.orEmpty())
+        out.optional(row.coversFrom?.toEpochDay())
+        out.optional(row.coversTo?.toEpochDay())
+    }
+
+    /**
+     * Identifies the exact independent rows eligible for recovery without saving their
+     * descriptions or amounts in the receipt. The encrypted source file authenticates
+     * its contents separately. Ordering by ID survives append-only detail recovery.
+     */
+    fun fingerprint(rows: List<Entry>): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArrayOutputStream()
+        val output = DataOutputStream(buffer)
+        for (row in rows.sortedBy { it.id }) {
+            buffer.reset()
+            writeEntry(output, row)
+            digest.update(buffer.toByteArray())
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
     /**
      * Writes events in insertion order with exact integer amounts and stable links. The
      * payload is complete before encryption. The caller supplies and clears [password].
@@ -108,6 +154,7 @@ internal object LedgerBackup {
     fun encode(ledger: Ledger, password: CharArray): ByteArray {
         ensure(password.size >= 12, "Use a passphrase with at least 12 characters.")
         val totals = totals(ledger)
+        val header = if (ledger.months.isEmpty()) HEADER else MONTH_HEADER
         val raw = ByteArrayOutputStream()
         DataOutputStream(raw).use { out ->
             with(ledger.business) {
@@ -118,29 +165,26 @@ internal object LedgerBackup {
             }
             out.writeInt(ledger.entries.size)
             for (row in ledger.entries) {
-                out.writeUTF(row.id)
-                out.writeLong(row.date.toEpochDay())
-                out.writeUTF(row.type.code)
-                out.writeLong(row.amount)
-                out.writeUTF(row.note)
-                out.writeUTF(row.category)
-                out.optional(row.cash)
-                out.writeUTF(row.party)
-                out.optional(row.due?.toEpochDay())
-                out.writeLong(row.cost)
-                out.writeUTF(row.source.orEmpty())
-                out.optional(row.coversFrom?.toEpochDay())
-                out.optional(row.coversTo?.toEpochDay())
+                writeEntry(out, row)
                 ensure(raw.size() < MAX_BYTES - 128, "Ledger exceeds this backup format’s size limit.")
             }
             totals.forEach(out::writeLong)
+            if (header == MONTH_HEADER) {
+                out.writeInt(ledger.months.size)
+                for (record in ledger.months) {
+                    val snapshot = MonthCodec.encode(record)
+                    out.writeInt(snapshot.size)
+                    out.write(snapshot)
+                    ensure(raw.size() <= MAX_BYTES - 16, "Ledger exceeds this backup format’s size limit.")
+                }
+            }
         }
         val salt = ByteArray(16).also(random::nextBytes)
         val nonce = ByteArray(12).also(random::nextBytes)
-        val encrypted = cipher(Cipher.ENCRYPT_MODE, password, salt, nonce).doFinal(raw.toByteArray())
+        val encrypted = cipher(Cipher.ENCRYPT_MODE, password, salt, nonce, header).doFinal(raw.toByteArray())
         val output = ByteArrayOutputStream()
         DataOutputStream(output).use {
-            it.writeInt(HEADER)
+            it.writeInt(header)
             it.write(salt)
             it.write(nonce)
             it.write(encrypted)
@@ -155,7 +199,8 @@ internal object LedgerBackup {
      */
     fun decode(input: InputStream, password: CharArray): Ledger {
         val source = DataInputStream(input)
-        require(source.readInt() == HEADER)
+        val header = source.readInt()
+        require(header == HEADER || header == MONTH_HEADER)
         val salt = ByteArray(16).also { source.readFully(it) }
         val nonce = ByteArray(12).also { source.readFully(it) }
         val encrypted = ByteArrayOutputStream()
@@ -166,7 +211,7 @@ internal object LedgerBackup {
             require(read > 0 && encrypted.size() + read <= MAX_BYTES)
             encrypted.write(buffer, 0, read)
         }
-        val plain = cipher(Cipher.DECRYPT_MODE, password, salt, nonce).doFinal(encrypted.toByteArray())
+        val plain = cipher(Cipher.DECRYPT_MODE, password, salt, nonce, header).doFinal(encrypted.toByteArray())
         try {
             val data = DataInputStream(ByteArrayInputStream(plain))
             val business = Business(data.readUTF(), data.readUTF(), data.readUTF(), data.readBoolean())
@@ -178,10 +223,19 @@ internal object LedgerBackup {
                     data.optional()?.let(LocalDate::ofEpochDay), data.readLong(), data.readUTF().ifEmpty { null },
                     data.optional()?.let(LocalDate::ofEpochDay), data.optional()?.let(LocalDate::ofEpochDay))
             }
-            val ledger = Ledger(business, rows)
-            totals(ledger).forEach { require(data.readLong() == it) }
+            val base = Ledger(business, rows)
+            totals(base).forEach { require(data.readLong() == it) }
+            val months = if (header == HEADER) emptyList() else {
+                val size = data.readInt()
+                require(size in 0..(data.available() / 100))
+                List(size) {
+                    val length = data.readInt()
+                    require(length in 1..minOf(data.available(), MonthCodec.LIMIT))
+                    MonthCodec.decode(ByteArray(length).also { data.readFully(it) })
+                }
+            }
             require(data.read() == -1)
-            return ledger
+            return base.copy(months = months).also { it.validateHistory() }
         } finally {
             plain.fill(0)
         }
