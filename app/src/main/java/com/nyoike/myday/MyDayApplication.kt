@@ -6,6 +6,8 @@ import com.nyoike.myday.day.data.PlannerDatabase
 import com.nyoike.myday.day.data.RoomPlannerRepository
 import com.nyoike.myday.day.model.PlannerRepository
 import com.nyoike.myday.habits.data.RoomHabitRepository
+import com.nyoike.myday.business.data.RoomBusinessRepository
+import com.nyoike.myday.business.model.BusinessRepository
 import com.nyoike.myday.habits.model.HabitRepository
 
 /**
@@ -22,6 +24,9 @@ open class MyDayApplication : Application() {
 
     /** Opens one shared pool lazily so plan and habit invalidations stay coordinated. */
     private val database by lazy { PlannerDatabase.open(this) }
+
+    /** Ledger and settlements use the same private connection pool as plans and habits. */
+    open val business: BusinessRepository by lazy { RoomBusinessRepository(database.business()) }
 
     /** Both destinations read and mutate the same habit history. */
     open val habits: HabitRepository by lazy { RoomHabitRepository(database.habits()) }

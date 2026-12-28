@@ -1,6 +1,7 @@
 package com.nyoike.myday
 
 import android.content.pm.ApplicationInfo
+import androidx.core.net.toUri
 import androidx.room.testing.MigrationTestHelper
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -8,11 +9,17 @@ import com.nyoike.myday.day.data.PlannerDatabase
 import com.nyoike.myday.day.data.RoomPlannerRepository
 import com.nyoike.myday.habits.data.RoomHabitRepository
 import com.nyoike.myday.habits.model.*
+import com.nyoike.myday.business.data.RoomBusinessRepository
+import com.nyoike.myday.business.data.AndroidLedgerFiles
+import com.nyoike.myday.business.model.*
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import com.nyoike.myday.day.model.ActivitySlot
 import com.nyoike.myday.day.model.PlanItem
 import com.nyoike.myday.day.model.Track
 import com.nyoike.myday.day.model.agenda
 import com.nyoike.myday.day.model.arcs
+import java.io.File
 import java.time.LocalDate
 import java.time.LocalTime
 import com.nyoike.myday.day.model.PlanChange
@@ -189,6 +196,7 @@ class PlannerDatabaseTest {
         migrations.runMigrationsAndValidate(file, 2, true, PlannerDatabase.migration1To2).close()
         migrations.runMigrationsAndValidate(file, 3, true, PlannerDatabase.migration2To3).close()
         migrations.runMigrationsAndValidate(file, 4, true, PlannerDatabase.migration3To4).close()
+        migrations.runMigrationsAndValidate(file, 5, true, PlannerDatabase.migration4To5).close()
         withDatabase { db ->
             val store = RoomPlannerRepository(db.plans())
             val task = PlanItem("task", day, "Order", due = LocalTime.of(1, 15), zoneId = null)
@@ -313,6 +321,118 @@ class PlannerDatabaseTest {
             assertEquals(mapOf(start to yes), habit.logs)
             assertEquals(listOf(limit, paused), habit.rules)
             assertEquals(Streaks(1, 1), habit.streaks(next.plusWeeks(1)))
+        }
+    }
+
+    /** Upgrade an actual populated v4 file. Both habit and planner histories must remain queryable. */
+    @Test
+    fun ledgerUpgradePreservesSchedulesAndCheckIns() {
+        val epoch = day.toEpochDay()
+        migrations.createDatabase(file, 4).use { db ->
+            db.execSQL("INSERT INTO plans (id,day,title,notes,nextDay,done) VALUES ('t',?,'Order','',0,1)",
+                arrayOf(epoch))
+            db.execSQL("INSERT INTO habits (id) VALUES ('h')")
+            db.execSQL("""INSERT INTO habit_rules (habitId,firstDay,name,isLimit,target,unit,days,mode)
+                VALUES ('h',?,'Walk',0,1,'',127,'active')""", arrayOf(epoch))
+            db.execSQL("INSERT INTO habit_logs (habitId,day,amount,confirmed,excused) VALUES ('h',?,1,0,0)",
+                arrayOf(epoch))
+        }
+        withDatabase { db ->
+            assertNull(RoomBusinessRepository(db.business()).observe().first())
+            assertEquals("Order", RoomPlannerRepository(db.plans()).observe(day).first().single().title)
+            assertEquals(Outcome.Met, RoomHabitRepository(db.habits()).observe().first().single().outcome(day, day))
+        }
+    }
+
+    /** Two simultaneous commands against the same debt cannot both spend the last outstanding cents. */
+    @Test
+    fun duplicateAndRacingPaymentsReconcileAfterReopen() {
+        val business = SetupDraft(id = "b").profile()
+        val sale = Entry("a", day, EntryType.Income, 500_000, "Repair", cash = 300_000, party = "Taylor")
+        val payment = Entry("p", day.plusDays(1), EntryType.Settlement, 200_000, "Collected", source = sale.id)
+        withDatabase { db ->
+            val store = RoomBusinessRepository(db.business())
+            repeat(2) { store.create(business) }
+            repeat(2) { store.append(business, sale) }
+            assertTrue(runCatching { store.append(business, sale.copy(amount = 600_000)) }
+                .exceptionOrNull() is LedgerIssue)
+            val attempts = coroutineScope {
+                listOf(payment, payment.copy(id = "q")).map { row ->
+                    async { runCatching { store.append(business, row) } }
+                }.map { it.await() }
+            }
+            assertEquals(1, attempts.count { it.isSuccess })
+            assertEquals(1, attempts.count { it.exceptionOrNull() is LedgerIssue })
+        }
+        withDatabase { db ->
+            val store = RoomBusinessRepository(db.business())
+            val book = requireNotNull(store.observe().first())
+            assertEquals(2, book.entries.size)
+            assertEquals(200_000L, book.report(day).receivable)
+            assertEquals(0L, book.report(payment.date).receivable)
+            assertEquals(200_000L, book.report(payment.date).cashChange)
+            assertEquals(0L, book.report(payment.date).profit)
+            store.append(business, book.entries.last())
+            assertEquals(book, store.observe().first())
+        }
+    }
+
+    /**
+     * Exercises the actual Android resolver streams and platform cipher with a disposable
+     * private document. Restoring its contents into a new Room file must preserve both
+     * the original charge and the linked payment. No picker or external storage is needed.
+     */
+    @Test
+    fun encryptedDocumentRestoresLinkedPayments() {
+        val document = File.createTempFile("ledger-", ".myday", context.cacheDir)
+        val password = UUID.randomUUID().toString().toCharArray()
+        val bill = Entry("sale", day, EntryType.Income, 10_000, "Service", cash = 0, party = "Client")
+        val paid = Entry("paid", day.plusDays(1), EntryType.Settlement, 6_000, "Receipt", source = bill.id)
+        val expected = Ledger(SetupDraft().profile(), listOf(bill, paid))
+        try {
+            val restored = runBlocking(Dispatchers.IO) {
+                val files = AndroidLedgerFiles(context.contentResolver)
+                val uri = document.toUri().toString()
+                files.export(uri, expected, password)
+                files.read(uri, password)
+            }
+            withDatabase { db -> RoomBusinessRepository(db.business()).restore(restored) }
+            withDatabase { db ->
+                val actual = requireNotNull(RoomBusinessRepository(db.business()).observe().first())
+                assertEquals(expected, actual)
+                assertEquals(4_000L, actual.report(paid.date).receivable)
+                assertEquals(0L, actual.report(paid.date).profit)
+            }
+        } finally {
+            password.fill(' ')
+            document.delete()
+        }
+    }
+
+    /** Imported periods, IDs and child links survive reopening. Divergent and shorter files leave no partial changes. */
+    @Test
+    fun restoreOnlyExtendsIdenticalHistory() {
+        val profile = SetupDraft(id = "test").profile()
+        val cost = Entry("bill", day, EntryType.Expense, 10_000, "Rent", cash = 0, party = "Landlord",
+            coversFrom = day, coversTo = day.plusDays(2))
+        val paid = Entry("pay", day.plusDays(1), EntryType.Settlement, 8_000, "Transfer", source = cost.id)
+        val first = Ledger(profile, listOf(cost))
+        val full = Ledger(profile, listOf(cost, paid))
+        withDatabase { db ->
+            val store = RoomBusinessRepository(db.business())
+            store.restore(first)
+            repeat(2) { store.restore(full) }
+            for (bad in listOf(first, full.copy(business = profile.copy(currency = "USD")),
+                full.copy(entries = listOf(cost.copy(note = "Changed"), paid)),
+                full.copy(entries = full.entries + paid.copy(id = "x")))) {
+                assertTrue(runCatching { store.restore(bad) }.exceptionOrNull() is LedgerIssue)
+            }
+        }
+        withDatabase { db ->
+            val reopened = requireNotNull(RoomBusinessRepository(db.business()).observe().first())
+            assertEquals(full, reopened)
+            assertEquals(2_000L, reopened.report(day.plusDays(2)).payable)
+            assertEquals(3_333L, reopened.report(day.plusDays(2)).expenses)
         }
     }
 }

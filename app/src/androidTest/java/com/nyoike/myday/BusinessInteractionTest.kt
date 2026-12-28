@@ -1,0 +1,142 @@
+package com.nyoike.myday
+
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** Drives the real launcher and a disposable file. No personal or demonstration ledger is opened. */
+@RunWith(AndroidJUnit4::class)
+class BusinessInteractionTest {
+    /** Supplies a fresh file and repositories before the first Activity starts. */
+    @get:Rule(order = 0)
+    val storage = PlannerFileRule()
+
+    /** Maintains the Compose environment across separate Activity and connection lifetimes. */
+    @get:Rule(order = 1)
+    val screen = createEmptyComposeRule()
+
+    /** Waits for observable commits including the recomputed report, independently of animation idleness. */
+    private fun await(label: String) {
+        screen.waitUntil(15_000) { screen.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
+        screen.waitForIdle()
+    }
+
+    /** Confirms the requested service and currency defaults on a genuinely empty database. */
+    private fun setup() {
+        screen.onNodeWithText("Business").performClick()
+        await("Start ledger")
+        screen.onNodeWithTag("business-currency").assertTextContains("KES")
+        screen.onNodeWithTag("business-zone").assertTextContains("Africa/Nairobi")
+        screen.onNodeWithText("Services only").assertIsSelected()
+        screen.onNodeWithText("Start ledger").performScrollTo().performClick()
+        await("No entries")
+    }
+
+    /** Opens the common service entry, fills its value and description and leaves the form open. */
+    private fun enter(amount: String, description: String) {
+        screen.onNodeWithText("+ Entry").performClick()
+        screen.onNodeWithTag("entry-amount").performTextReplacement(amount)
+        screen.onNodeWithTag("entry-note").performTextReplacement(description)
+    }
+
+    /** Waits for the acknowledged save and retained sheet's reverse animation to finish. */
+    private fun post() {
+        screen.onNodeWithTag("post-entry").performClick()
+        screen.waitUntil(15_000) { screen.onAllNodesWithTag("post-entry").fetchSemanticsNodes().isEmpty() }
+        screen.waitForIdle()
+    }
+
+    /**
+     * Confirms the worked example, reopens a brand-new Room connection, collects a
+     * balance, and verifies that cash changed while estimated daily profit stayed fixed.
+     */
+    @Test
+    fun serviceExpenseAndCollectionAfterRestart() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            setup()
+            enter("5000", "Website service")
+            screen.onNodeWithText("Partly received or unpaid").performScrollTo().performClick()
+            screen.onNodeWithTag("entry-cash").performScrollTo().performTextReplacement("3000")
+            screen.onNodeWithTag("entry-party").performScrollTo().performTextInput("Taylor")
+            post()
+            await("Profit")
+            enter("1200", "Transport")
+            screen.onNodeWithText("Expense").performClick()
+            post()
+            await("KES 3,800.00")
+            screen.onNodeWithText("KES 1,800.00").assertExists()
+            screen.onNodeWithText("KES 2,000.00").assertExists()
+            screen.onNodeWithText("‹ Day").performClick()
+            screen.onNodeWithText("KES", substring = true).assertDoesNotExist()
+        }
+        storage.reopen()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            screen.onNodeWithText("Business").performClick()
+            await("KES 3,800.00")
+            screen.onNodeWithText("Debts").performClick()
+            screen.onNodeWithContentDescription("Collect payment for Taylor").performScrollTo().performClick()
+            screen.onNodeWithTag("entry-amount").assertTextContains("2000.00")
+            screen.onNodeWithTag("entry-amount").performTextReplacement("2100")
+            screen.onNodeWithTag("post-entry").performClick()
+            await("Payment exceeds the outstanding balance.")
+            screen.onNodeWithTag("entry-amount").performTextReplacement("2000")
+            post()
+            await("KES 5,000.00")
+            screen.onAllNodesWithText("KES 3,800.00").assertCountEquals(2)
+            screen.onNodeWithText("Debts").performClick()
+            await("No outstanding balances.")
+        }
+    }
+
+    /** A previously selected planner date cannot move a business posting or its independent daily report. */
+    @Test
+    fun allocatedExpenseIndependentDateAndRotation() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            screen.onNodeWithText("Calendar ↑").performClick()
+            val tomorrow = java.time.LocalDate.now().plusDays(1).toString()
+            screen.onNodeWithContentDescription(tomorrow).performClick()
+            screen.onNodeWithContentDescription(tomorrow).assertIsSelected()
+            setup()
+            enter("31000", "Rent")
+            screen.onNodeWithText("Expense").performClick()
+            screen.onNodeWithText("Spread across days").performScrollTo().performClick()
+            scenario.recreate()
+            screen.onNodeWithTag("entry-note").assertTextContains("Rent")
+            screen.onNodeWithText("Spread across days").assertIsSelected()
+            post()
+            await("Loss")
+            screen.onNodeWithText("KES 31,000.00").assertExists()
+            screen.onNodeWithContentDescription("Next business day").performClick()
+            await("Future date · Read only")
+            screen.onNodeWithText("Future date · Read only").assertIsNotEnabled()
+            screen.onNodeWithText("‹ Day").performClick()
+            screen.onNodeWithContentDescription(tomorrow).assertIsSelected()
+        }
+    }
+
+    /** Filtering history finds a recorded sale. Voiding keeps both rows and removes its operating effects. */
+    @Test
+    fun searchAndVoidRetainTheOriginal() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            setup()
+            enter("800", "Design")
+            post()
+            await("Profit")
+            screen.onNodeWithText("History").performClick()
+            screen.onNodeWithTag("journal-search").performTextReplacement("design")
+            screen.onNodeWithContentDescription("Entry Design").performClick()
+            screen.onNodeWithText("Void entry").performScrollTo().performClick()
+            screen.onNodeWithTag("entry-note").performTextInput("Posted twice")
+            post()
+            await("No entries")
+            screen.onNodeWithText("History").performClick()
+            screen.onNodeWithTag("journal-search").performTextClearance()
+            screen.onNodeWithText("Voided").assertExists()
+            screen.onNodeWithText("Posted twice").assertExists()
+        }
+    }
+}

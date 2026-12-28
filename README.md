@@ -19,7 +19,16 @@ My Day is an offline Android planner under development. The [implementation plan
 - Tap the habit name for current and best streaks, weekly consistency and an interactive monthly history. Choose **Edit habit** to change the target, pause, archive or resume. See the [Habits guide and screenshots](docs/habits.md) for the calculation rules.
 - Habits use the same private on-device file as your plans. Uninstalling My Day or clearing its storage removes both.
 
-The `myday-phase-3` tag preserves Day before Habits. The `myday-phase-2` tag keeps the first Room version available for comparison. The `myday-phase-1` tag preserves the previous in-memory planner. The [Phase 0 record](docs/phase-0.md) describes the recovered build. The `myday-phase-0` tag keeps the original launcher available for comparison.
+## Track a service business
+
+Open **Business** beside the clock. Confirm **Services only**, **KES** and **Africa/Nairobi**, or restore an existing ledger before setup. The business date follows that zone independently of the planner.
+
+- Tap **+ Entry** for income or expenses. For a credit sale, choose **Partly received or unpaid**, enter the cash received, customer and optional due date. Record subsequent collections under **Debts**.
+- For monthly rent, choose **Expense** and **Spread across days**. It starts with the full month. Review or change the coverage dates before saving.
+- Tap **More types** for borrowing, lending, opening debts and owner transactions. Tap a dashboard total to see its breakdown. **History** searches across dates and keeps the correction trail.
+- Use **Backup** to export an encrypted business file. Keep the passphrase separately. Read the [business guide](docs/business.md) for restore rules, limitations and worked examples.
+
+The `myday-phase-5` tag preserves the daily business ledger. The `myday-phase-4` tag preserves the first habit tracker. The `myday-phase-3` tag preserves Day before Habits. The `myday-phase-2` tag keeps the first Room version available for comparison. The `myday-phase-1` tag preserves the previous in-memory planner. The [Phase 0 record](docs/phase-0.md) describes the recovered build. The `myday-phase-0` tag keeps the original launcher available for comparison.
 
 ## Build on a development machine
 

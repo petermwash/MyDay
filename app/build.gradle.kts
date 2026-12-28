@@ -65,6 +65,9 @@ dependencies {
     testImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.room.testing)
+    // Instrumentation loads the target APK's serializers first. Match Room's schema
+    // reader so GeneratedSerializer has its default method on device as well as JVM.
+    debugImplementation(libs.kotlinx.serialization.json)
     testImplementation(libs.kotlinx.coroutines.test)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)

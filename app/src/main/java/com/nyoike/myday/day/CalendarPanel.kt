@@ -132,6 +132,7 @@ fun WeekDock(
  * @param close Returns to the dial without clearing a pinned day.
  * @param today Returns to live date tracking and closes the calendar.
  * @param habitShortcut Opens Habits with the shared selected date and progress indicator.
+ * @param businessShortcut Optional navigation button without any private ledger data.
  * @param dailyHabits Check-in cards for the particular date of an agenda page.
  * @param actions Per-plan commands shared with details.
  * @param currentDate Real local date for the independent today marker.
@@ -154,6 +155,7 @@ fun CalendarPanel(
     currentDate: LocalDate = LocalDate.now(),
     habitShortcut: @Composable () -> Unit = {},
     dailyHabits: @Composable (LocalDate) -> Unit = {},
+    businessShortcut: (@Composable () -> Unit)? = null,
 ) {
     var picking by remember { mutableStateOf(false) }
     // Use the exact civil-date range accepted by Material's picker, including leap days.
@@ -251,6 +253,7 @@ fun CalendarPanel(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             habitShortcut()
+            businessShortcut?.invoke()
             AddPlanButton(add)
         }
     }

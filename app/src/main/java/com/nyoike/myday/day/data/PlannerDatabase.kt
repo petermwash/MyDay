@@ -15,6 +15,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.nyoike.myday.day.model.PlanConflict
 import com.nyoike.myday.habits.data.*
+import com.nyoike.myday.business.data.*
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -105,8 +106,8 @@ internal interface PlanDao {
  * a populated upgrade test. An unsupported schema must fail visibly without deleting data.
  */
 @Database(
-    entities = [PlanRow::class, HabitRow::class, RuleRow::class, LogRow::class],
-    version = 4, exportSchema = true,
+    entities = [PlanRow::class, HabitRow::class, RuleRow::class, LogRow::class, BusinessRow::class, EventRow::class],
+    version = 5, exportSchema = true,
 )
 internal abstract class PlannerDatabase : RoomDatabase() {
     /** Returns Room's generated implementation bound to this connection pool. */
@@ -114,6 +115,9 @@ internal abstract class PlannerDatabase : RoomDatabase() {
 
     /** Shares the existing local file while keeping the two observation paths independent. */
     abstract fun habits(): HabitDao
+
+    /** Exposes the ledger tables separately from planner and habit observations. */
+    abstract fun business(): BusinessDao
 
     /** Production and file-backed tests use the same builder and migration registry. */
     companion object {
@@ -165,13 +169,38 @@ internal abstract class PlannerDatabase : RoomDatabase() {
             }
         }
 
+        /** Adds an empty ledger without rewriting or seeding any existing personal data. */
+        val migration4To5 = object : Migration(4, 5) {
+            /** Keep insertion order unique and protect the links used for settlements and refunds. */
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE business (
+                        id TEXT NOT NULL PRIMARY KEY, currency TEXT NOT NULL,
+                        zone TEXT NOT NULL, stock INTEGER NOT NULL
+                    )
+                """)
+                db.execSQL("""
+                    CREATE TABLE ledger (
+                        id TEXT NOT NULL PRIMARY KEY, book TEXT NOT NULL, sequence INTEGER NOT NULL,
+                        day INTEGER NOT NULL, kind TEXT NOT NULL, amount INTEGER NOT NULL,
+                        note TEXT NOT NULL, category TEXT NOT NULL, cash INTEGER, party TEXT NOT NULL,
+                        due INTEGER, cost INTEGER NOT NULL, source TEXT, coversFrom INTEGER, coversTo INTEGER,
+                        FOREIGN KEY(book) REFERENCES business(id), FOREIGN KEY(source) REFERENCES ledger(id)
+                    )
+                """)
+                db.execSQL("CREATE UNIQUE INDEX index_ledger_book_sequence ON ledger(book, sequence)")
+                db.execSQL("CREATE INDEX index_ledger_source ON ledger(source)")
+                db.execSQL("CREATE INDEX index_ledger_day ON ledger(day)")
+            }
+        }
+
         /**
          * Creates a lazy database using the process [context]. Only tests override [name]
          * so their files can be reopened independently of the user's real planner.
          */
         fun open(context: Context, name: String = "planner.db"): PlannerDatabase =
             Room.databaseBuilder(context.applicationContext, PlannerDatabase::class.java, name)
-                .addMigrations(migration1To2, migration2To3, migration3To4)
+                .addMigrations(migration1To2, migration2To3, migration3To4, migration4To5)
                 .build()
     }
 }

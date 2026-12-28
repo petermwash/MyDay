@@ -8,6 +8,8 @@ import com.nyoike.myday.day.data.PlannerDatabase
 import com.nyoike.myday.day.data.RoomPlannerRepository
 import com.nyoike.myday.day.model.PlannerRepository
 import com.nyoike.myday.habits.data.RoomHabitRepository
+import com.nyoike.myday.business.data.RoomBusinessRepository
+import com.nyoike.myday.business.model.BusinessRepository
 import com.nyoike.myday.habits.model.HabitRepository
 import java.util.UUID
 import org.junit.rules.ExternalResource
@@ -22,6 +24,9 @@ class PlannerTestApplication : MyDayApplication() {
 
     /** The navigation host must observe only the isolated fixture, including after reopen. */
     override lateinit var habits: HabitRepository
+
+    /** Prevent tests from opening personal business data on a device. */
+    override lateinit var business: BusinessRepository
 }
 
 /** Ensures installed interaction tests receive the same isolated application as Robolectric. */
@@ -51,6 +56,7 @@ class PlannerFileRule : ExternalResource() {
         database = PlannerDatabase.open(app, name)
         app.planner = RoomPlannerRepository(database.plans())
         app.habits = RoomHabitRepository(database.habits())
+        app.business = RoomBusinessRepository(database.business())
     }
 
     /** Simulates a fresh process's database and repository after the previous Activity finishes. */

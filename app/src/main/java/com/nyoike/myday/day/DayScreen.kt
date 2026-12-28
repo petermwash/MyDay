@@ -100,6 +100,7 @@ fun rememberLocalTime(clock: Clock = Clock.systemUTC(), showHands: Boolean = tru
  * @param toggle Changes one item's completion on every surface.
  * @param liveMinute Minute-precision instant for distinguishing repeated hours. Null in fixed previews.
  * @param habitShortcut Opens Habits with the shared selected date and progress indicator.
+ * @param businessShortcut Optional navigation button without any private ledger data.
  * @param dailyHabits Check-in cards for the particular date of an agenda page.
  * @param actions Row commands shared by details and the animated calendar.
  * @param retry Reopens a failed Room observation. Previews use the default no-op.
@@ -122,6 +123,7 @@ fun DayScreen(
     liveMinute: Instant? = null,
     habitShortcut: @Composable () -> Unit = {},
     dailyHabits: @Composable (LocalDate) -> Unit = {},
+    businessShortcut: (@Composable () -> Unit)? = null,
 ) {
     val minute by remember(now) { derivedStateOf { now.value.truncatedTo(ChronoUnit.MINUTES) } }
     val selected = state.displayedDate(minute)
@@ -153,7 +155,7 @@ fun DayScreen(
         val wide = maxWidth >= 640.dp
         val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
         val largeText = fontScale > 1.4f
-        val stackShortcut = maxWidth < 380.dp * fontScale
+        val stackShortcut = businessShortcut != null || maxWidth < 380.dp * fontScale
         val contentHeight = maxOf(maxHeight, if (largeText) 1000.dp else if (wide) 660.dp else 720.dp)
         Canvas(Modifier.fillMaxSize()) {
             drawCircle(Paper, hypot(size.width, size.height) * reveal, origin)
@@ -218,7 +220,12 @@ fun DayScreen(
                         )
                     }
                 }
-                if (stackShortcut) habitShortcut()
+                if (stackShortcut) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)) {
+                        habitShortcut()
+                        businessShortcut?.invoke()
+                    }
+                }
                 Row(
                     Modifier.padding(horizontal = 18.dp, vertical = 6.dp).widthIn(max = 540.dp).fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -241,7 +248,7 @@ fun DayScreen(
                 state, selected, dark, chooseDate, { show(DaySurface.Clock) }, today,
                 add, select, edit, toggle,
                 Modifier.blockWhen(!calendarOpen).graphicsLayer { translationY = size.height * (1f - calendar) },
-                actions, minute.toLocalDate(), habitShortcut, dailyHabits,
+                actions, minute.toLocalDate(), habitShortcut, dailyHabits, businessShortcut,
             )
         }
         androidx.compose.animation.AnimatedVisibility(

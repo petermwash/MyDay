@@ -26,6 +26,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.nyoike.myday.business.*
+import com.nyoike.myday.business.data.AndroidLedgerFiles
 import com.nyoike.myday.day.DayNoticeBar
 import com.nyoike.myday.day.DayScreen
 import com.nyoike.myday.day.DaySurface
@@ -45,6 +47,16 @@ import com.nyoike.myday.ui.theme.MyDayTheme
  * Compose retains outgoing surfaces only for the slide and immediately blocks their input.
  */
 class MainActivity : ComponentActivity() {
+    /** Top-level surfaces share one animated transition and never share money or date state. */
+    private enum class Destination {
+        /** Personal clock and calendar. */
+        Day,
+        /** Tracker with the same personal date. */
+        Habits,
+        /** Independent local ledger with no visible totals on the personal screen. */
+        Business,
+    }
+
     /**
      * Supplies Activity-scoped ViewModels with the process repositories and distinct
      * saved-state handles. Factory initialization never opens SQLite on the main thread.
@@ -56,6 +68,9 @@ class MainActivity : ComponentActivity() {
             initializer { DayViewModel(createSavedStateHandle(), planner, appearance = app.appearance) }
             initializer { PlannerEditorViewModel(createSavedStateHandle(), planner) }
             initializer { HabitsViewModel(createSavedStateHandle(), app.habits) }
+            initializer {
+                BusinessViewModel(createSavedStateHandle(), app.business, AndroidLedgerFiles(app.contentResolver))
+            }
         }
     }
 
@@ -64,6 +79,9 @@ class MainActivity : ComponentActivity() {
 
     /** One observer and command owner shared by the due cards and the full tracker. */
     private val habits by viewModels<HabitsViewModel> { factory }
+
+    /** Keeps the business date, linked entries and file review separate from the personal planner. */
+    private val business by viewModels<BusinessViewModel> { factory }
 
     /** Separates unfinished fields and discard confirmation from the committed database rows. */
     private val editor by viewModels<PlannerEditorViewModel> { factory }
@@ -82,8 +100,14 @@ class MainActivity : ComponentActivity() {
             val session by editor.uiState.collectAsStateWithLifecycle()
             val nearby by editor.nearby.collectAsStateWithLifecycle()
             val tracker by habits.uiState.collectAsStateWithLifecycle()
+            val finances by business.uiState.collectAsStateWithLifecycle()
+            val destination = when {
+                finances.open -> Destination.Business
+                tracker.open -> Destination.Habits
+                else -> Destination.Day
+            }
             val sample = rememberLocalTime(
-                showHands = !tracker.open && tracker.adjustment == null &&
+                showHands = destination == Destination.Day && tracker.adjustment == null &&
                     state.surface != DaySurface.Calendar && session == null && state.deleting == null,
             )
             val now = remember(sample) { derivedStateOf { sample.value.toLocalDateTime() } }
@@ -91,6 +115,7 @@ class MainActivity : ComponentActivity() {
                 derivedStateOf { sample.value.toInstant().truncatedTo(java.time.temporal.ChronoUnit.MINUTES) }
             }
             val today by remember(now) { derivedStateOf { now.value.toLocalDate() } }
+            LaunchedEffect(liveMinute) { business.tick(liveMinute) }
             LaunchedEffect(today) {
                 day.updateToday(today)
                 habits.updateToday(today)
@@ -108,14 +133,16 @@ class MainActivity : ComponentActivity() {
                     HabitActions(habits::navigate, habits::record, habits::edit, habits::reload, habits::adjust)
                 }
                 Column(Modifier.fillMaxSize()) {
-                    AnimatedContent(targetState = tracker.open, modifier = Modifier.weight(1f),
+                    AnimatedContent(targetState = destination, modifier = Modifier.weight(1f),
                         transitionSpec = {
-                            val sign = if (targetState) 1 else -1
+                            val sign = if (targetState != Destination.Day) 1 else -1
                             (slideInHorizontally(spring(0.85f, 140f)) { sign * it } + fadeIn()) togetherWith
                                 (slideOutHorizontally { -sign * it / 3 } + fadeOut())
-                        }, label = "Day and habits") { showingHabits ->
-                        Box(Modifier.fillMaxSize().blockWhen(showingHabits != tracker.open)) {
-                            if (showingHabits) {
+                        }, label = "My Day destinations") { shown ->
+                        Box(Modifier.fillMaxSize().blockWhen(shown != destination)) {
+                            if (shown == Destination.Business) {
+                                BusinessRoute(finances, business, dark, day::setDark)
+                            } else if (shown == Destination.Habits) {
                                 HabitsScreen(tracker, selected, dark, habitActions,
                                     day::selectDate, day::followNow, day::setDark)
                             } else {
@@ -128,16 +155,17 @@ class MainActivity : ComponentActivity() {
                                     habitShortcut = {
                                         HabitShortcut(tracker, selected, dark) { habits.navigate(true) }
                                     },
+                                    businessShortcut = { BusinessShortcut { business.navigate(true) } },
                                     dailyHabits = { date -> DailyHabits(tracker, date, dark, habitActions) },
                                 )
                             }
                         }
                     }
-                    if (!tracker.open) DayNoticeBar(
+                    if (destination == Destination.Day) DayNoticeBar(
                         state.notice, session != null || state.deleting != null || state.pending.isNotEmpty(),
                         day::resolveNotice,
                     )
-                    tracker.error?.let { message ->
+                    if (destination != Destination.Business) tracker.error?.let { message ->
                         Snackbar(Modifier.navigationBarsPadding(), action = {
                             TextButton(onClick = habits::dismissError) { Text("Dismiss") }
                         }) { Text(message) }

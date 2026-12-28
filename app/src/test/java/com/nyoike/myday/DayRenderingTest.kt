@@ -15,6 +15,8 @@ import com.nyoike.myday.day.*
 import com.nyoike.myday.day.model.*
 import com.nyoike.myday.habits.*
 import com.nyoike.myday.habits.model.*
+import com.nyoike.myday.business.*
+import com.nyoike.myday.business.model.*
 import com.nyoike.myday.ui.theme.MyDayTheme
 import java.io.File
 import java.time.LocalDateTime
@@ -356,5 +358,77 @@ class DayRenderingTest {
         screen.onNodeWithContentDescription("Log one for Sugary drinks").performScrollTo().assertIsDisplayed()
         screen.onNodeWithContentDescription("Adjust Sugary drinks").performScrollTo().assertIsDisplayed()
         capture("habit-large")
+    }
+
+    /** Fixed service example with an unpaid client, one cash expense and a due date. */
+    private fun businessState(): BusinessState {
+        val date = now.toLocalDate()
+        val book = Ledger(SetupDraft(id = "b").profile(), listOf(
+            Entry("service", date, EntryType.Income, 500_000, "Website maintenance", cash = 300_000,
+                party = "Kipepeo Studio", due = date.plusDays(5)),
+            Entry("cost", date, EntryType.Expense, 120_000, "Travel and supplies"),
+        ))
+        return BusinessState(open = true, today = date, ledger = book, report = book.report(date))
+    }
+
+    /** Captures the actual production shortcut and both appearances, then drills into a real receivable. */
+    @Test
+    fun businessDashboardAndDebts() {
+        val original = businessState()
+        val state = mutableStateOf(original)
+        val open = mutableStateOf(false)
+        val dark = mutableStateOf(false)
+        val time = mutableStateOf(now)
+        screen.setContent {
+            MyDayTheme(dark.value) {
+                if (!open.value) {
+                    DayScreen(DayUiState(), false, time, {}, {}, {}, {}, {}, { _, _, _ -> }, { _, _ -> }, {},
+                        habitShortcut = { HabitShortcut(HabitsState(original.today), original.today, false) {} },
+                        businessShortcut = { BusinessShortcut { open.value = true } })
+                } else BusinessScreen(state.value, dark.value, BusinessActions(page = { page, filter ->
+                    state.value = state.value.copy(page = page, filter = filter)
+                })) { dark.value = it }
+            }
+        }
+        screen.onNodeWithText("Business").assertIsDisplayed()
+        screen.onNodeWithText("KES", substring = true).assertDoesNotExist()
+        capture("business-shortcut")
+        screen.onNodeWithText("Business").performClick()
+        screen.onNodeWithText("KES 3,800.00").assertIsDisplayed()
+        screen.onNodeWithText("KES 1,800.00").assertIsDisplayed()
+        capture("business-light")
+        screen.onNodeWithContentDescription("Use dark theme").performClick()
+        capture("business-dark")
+        screen.onNodeWithText("Owed to me").performScrollTo().performClick()
+        screen.onNodeWithText("Collect payment").performScrollTo().assertIsDisplayed()
+        capture("business-debts")
+    }
+
+    /** Shows an allocated bill using the same staged fields as a real service business. */
+    @Test
+    fun monthExpenseEditor() {
+        val date = now.toLocalDate()
+        val draft = BusinessDraft("rent", date, EntryType.Expense, "29000", "Office rent", "Rent").spread(true)
+        screen.setContent {
+            MyDayTheme(false) {
+                EntrySheet(SetupDraft(id = "b").profile(), BusinessEditorState(draft),
+                    remember { List(4) { Animatable(1f) } }, false, {}, {}, {}, Modifier.fillMaxWidth())
+            }
+        }
+        screen.onNodeWithText("29 days · KES 1,000.00 per day").performScrollTo().assertIsDisplayed()
+        screen.onNodeWithTag("post-entry").assertIsDisplayed()
+        capture("business-rent")
+    }
+
+    /** Large text must leave the journal scrollable with a reachable, independent submit action. */
+    @Test
+    @Config(qualifiers = "w320dp-h740dp-normal-mdpi", fontScale = 2f)
+    fun businessLargeText() {
+        val state = businessState()
+        screen.setContent { MyDayTheme(true) { BusinessScreen(state, true, BusinessActions()) {} } }
+        screen.onNodeWithText("KES 3,800.00").performScrollTo().assertIsDisplayed()
+        screen.onNodeWithText("+ Entry").assertIsDisplayed()
+        capture("business-large")
+        screen.onNodeWithText("Owed to me").performScrollTo().assertIsDisplayed()
     }
 }

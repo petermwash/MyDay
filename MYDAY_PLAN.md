@@ -1,6 +1,6 @@
 # My Day • Code review and implementation plan
 
-**Status — [Phase 0 verified](docs/phase-0.md), [Phase 1 restored](docs/day.md#verification), [Phase 2 persisted](docs/persistence.md#verification), [Phase 3 implemented](docs/day.md#phase-3-results) and [Phase 4 habits](docs/habits.md).** The [Day screen](app/src/main/java/com/nyoike/myday/day/DayScreen.kt) and [ViewModel](app/src/main/java/com/nyoike/myday/day/DayViewModel.kt) adapt the [recovered planner and clock gist](docs/reference/planner-clock.gist.txt). All 75 host checks passed, including file upgrades, offline reopens, agenda actions, local time changes and shared habit check-ins. Physical-device checks remain on the release checklist.
+**Status — [Phase 0 verified](docs/phase-0.md), [Phase 1 restored](docs/day.md#verification), [Phase 2 persisted](docs/persistence.md#verification), [Phase 3 implemented](docs/day.md#phase-3-results), [Phase 4 habits](docs/habits.md) and [Phase 5 ledger](docs/business.md).** The [Day screen](app/src/main/java/com/nyoike/myday/day/DayScreen.kt) and [ViewModel](app/src/main/java/com/nyoike/myday/day/DayViewModel.kt) adapt the [recovered planner and clock gist](docs/reference/planner-clock.gist.txt). All 98 host checks passed. The 15 [ledger and database checks](docs/business.md#verification) also passed on an Android 11 phone. The broader release checks remain scheduled for Phase 7.
 
 **Current scope** — The [Day guide](docs/day.md) describes the Room-backed planner, editor and rendering checks. The [editor](app/src/main/java/com/nyoike/myday/day/PlannerEditor.kt) accepts activities and tasks for any selected day. The [schedule](app/src/main/java/com/nyoike/myday/day/model/Planner.kt) supplies the clock, details and calendar. Sample entries exist only in debug previews and tests. The [KDoc test](app/src/test/java/com/nyoike/myday/KDocCoverageTest.kt) includes production, preview and test Kotlin.
 
@@ -9,6 +9,8 @@
 **Phase 3 Day actions** — The [agenda menu](app/src/main/java/com/nyoike/myday/day/PlanActions.kt) supports rescheduling, copying and confirmed deletion. [Conditional transactions](app/src/main/java/com/nyoike/myday/day/model/PlannerRepository.kt) protect newer changes during an edit or undo. The [Day guide](docs/day.md#card-actions-and-recovery) explains recovery and time-zone behavior.
 
 **Phase 4 Habits** — [HabitsViewModel](app/src/main/java/com/nyoike/myday/habits/HabitsViewModel.kt) shares scheduled check-ins with Day. The [tracker guide](docs/habits.md) covers goal types, effective dates, corrections, history and streak calculations.
+
+**Phase 5 Business** — [BusinessViewModel](app/src/main/java/com/nyoike/myday/business/BusinessViewModel.kt) coordinates service income, dated expenses, debts, receipts, refunds and encrypted backup. [Daily calculations](app/src/main/java/com/nyoike/myday/business/model/DailyReport.kt) distinguish the earned result from cash movement. Phase 6 covers monthly reporting and optional cleanup.
 
 **First end-to-end milestone** — Choose tomorrow on the calendar, add a timed activity, see its matching arc and card, close the app and find the same activity offline after reopening. The three clock hands keep real time throughout. A fresh install starts empty.
 
@@ -129,9 +131,9 @@ Use shared color roles, with text or icons alongside categories, habit outcomes 
 
 ### Business
 
-**Proposed defaults** — One business, one currency chosen at setup and one business time zone. Use the date the business earned revenue or incurred a cost for the result. Show cash movement separately. Confirm whether the business sells stock, services or both before designing the entry form. Label results as estimates based on recorded entries.
+**Confirmed choices** — Services only, KES and shared costs such as rent allocated over their coverage dates. The setup suggests Africa/Nairobi for the independent business clock. Each ledger uses a single confirmed currency and zone. Results are estimates from recorded entries. The cash date and expense coverage can differ.
 
-The Business screen opens on **Today** with profit, loss or break-even, cash in and out, amounts owed to you and amounts you owe. Tap a total for its breakdown. Use **Month** for comparisons and **Debts** for outstanding balances and due dates. Keep past transactions searchable while retained.
+The Business screen opens on **Today** with profit, loss or break-even, cash in and out, amounts owed to you and amounts you owe. Tap a total for its breakdown. Phase 6 will add **Month** for comparisons. Use **Debts** for outstanding balances and due dates. Keep past transactions searchable while retained.
 
 | Entry | What the user records | Effect |
 | --- | --- | --- |
@@ -206,8 +208,8 @@ Implementation is authorized. Work in small, reviewable changes. Apply the MVVM 
 | 2 | First persistent planner workflow | [Implemented and verified on the host](docs/persistence.md#verification). Tomorrow’s plans survive a new Activity, repository and Room connection. The upgrade preserves populated records and the packaged rules exclude backup and transfer. |
 | 3 | Complete Day | [Implemented with host checks](docs/day.md#phase-3-results). Delete, undo, copy, reschedule, time-zone validation, draft recovery and theme persistence are available. Physical accessibility and motion checks remain on the release checklist. |
 | 4 | Habits | [Implemented with host checks](docs/habits.md#verification). Build and break goals share Day check-ins, dated revisions, corrections, streaks and weekly and monthly history. |
-| 5 | Business ledger and daily report | Sales, costs, applicable stock, refunds, debts and settlements reconcile against worked examples. Export and restore preserve totals and links. |
+| 5 | Business ledger and daily report | [Verified on the host and phone](docs/business.md#verification). Service income, allocated costs, stock when enabled, refunds, loans, payments and balances reconcile. Encrypted backup and restore preserve original links. |
 | 6 | Monthly reports, then optional cleanup | Compare summaries with retained detail across months. Verify retries, interruption safety, balance carry-forward and restore before enabling pruning. |
 | 7 | Release review | Run unit, ViewModel, database migration, Compose UI and device tests. Verify API 26 and a current Android device, offline launch, process death, slow storage, rotation, accessibility, animation performance and generated documentation. |
 
-**Decisions for later phases** — Confirm the business currency, inventory needs and treatment of recurring costs such as rent before the ledger phase. Choose a retention policy before enabling deletion. Until then, retain detail and generate monthly insights automatically.
+**Decisions for later phases** — Choose a retention policy before enabling deletion. Phase 5 retains all detail. Phase 6 will add monthly consolidation and review before any optional cleanup.
