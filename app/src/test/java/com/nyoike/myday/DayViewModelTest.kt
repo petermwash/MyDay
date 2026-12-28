@@ -11,10 +11,17 @@ import org.junit.Test
 
 /** Protects date and period choices against rollover, screen changes and host recreation. */
 class DayViewModelTest {
+    /** Controls the main-thread scopes used by both injected ViewModels. */
+    @get:org.junit.Rule
+    val dispatcher = MainDispatcherRule()
+
+    /** Fresh independent records and failure controls for each scenario. */
+    private val store = PlannerFixture()
+
     /** A manually selected date remains pinned through midnight until the user requests Today. */
     @Test
     fun nowFollowsMidnightAndPinnedSelectionsStayPut() {
-        val day = DayViewModel(SavedStateHandle())
+        val day = DayViewModel(SavedStateHandle(), store)
         val evening = LocalDateTime.of(2028, 2, 28, 23, 59)
         val morning = evening.plusMinutes(1)
         assertFalse(day.uiState.value.showsMorning(evening))
@@ -31,12 +38,12 @@ class DayViewModelTest {
     @Test
     fun recreationRestoresTheActiveSurfaceAndChoices() {
         val saved = SavedStateHandle()
-        val day = DayViewModel(saved)
+        val day = DayViewModel(saved, store)
         day.selectDate(java.time.LocalDate.of(2028, 2, 29))
         day.setDark(true)
         day.setMorning(true)
         day.show(DaySurface.Calendar)
-        val restored = DayViewModel(SavedStateHandle(saved.keys().associateWith { saved.get<Any>(it) }))
+        val restored = DayViewModel(SavedStateHandle(saved.keys().associateWith { saved.get<Any>(it) }), store)
         assertEquals(day.uiState.value, restored.uiState.value)
     }
 
@@ -48,7 +55,7 @@ class DayViewModelTest {
     @Test
     fun calendarAndDetailsUseTheSameDate() {
         val saved = SavedStateHandle()
-        val day = DayViewModel(saved)
+        val day = DayViewModel(saved, store)
         val noon = LocalDateTime.of(2027, 1, 1, 12, 0)
         val selected = noon.toLocalDate().plusDays(90)
         day.setDark(false)
@@ -61,7 +68,7 @@ class DayViewModelTest {
         assertFalse(day.uiState.value.showsMorning(noon))
         day.setMorning(true)
         day.followNow()
-        val restored = DayViewModel(saved).uiState.value
+        val restored = DayViewModel(saved, store).uiState.value
         assertEquals(DaySurface.Clock, restored.surface)
         assertEquals(noon.toLocalDate(), restored.displayedDate(noon))
         assertFalse(restored.showsMorning(noon))

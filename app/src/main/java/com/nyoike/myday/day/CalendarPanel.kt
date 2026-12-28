@@ -112,6 +112,8 @@ fun WeekDock(
 /**
  * Presents the original perspective date carousel. Epoch days provide stable keys even
  * when the calendar is restored after midnight. Only settled pages change the selection.
+ * The outgoing panel retains its own Room snapshot during the slide. A later emission
+ * for the same date updates the current panel without replaying its entrance.
  *
  * @param state Shared selection and all current records, including crossing intervals.
  * @param dark Theme used to render the agenda's category markers.
@@ -207,16 +209,17 @@ fun CalendarPanel(
         }
         AnimatedContent(
             modifier = Modifier.weight(1f).fillMaxWidth(),
-            targetState = selected,
+            targetState = selected to state,
+            contentKey = { it.first },
             transitionSpec = {
-                val direction = if (targetState > initialState) 1 else -1
+                val direction = if (targetState.first > initialState.first) 1 else -1
                 (slideInVertically { direction * it / 4 } + fadeIn(tween(300))) togetherWith
                     (slideOutVertically { -direction * it / 4 } + fadeOut(tween(300)))
             },
             label = "Day agenda",
-        ) { date ->
+        ) { (date, snapshot) ->
             AgendaPanel(
-                state, date, date.format(DateTimeFormatter.ofPattern("EEEE, d MMMM")),
+                snapshot, date, date.format(DateTimeFormatter.ofPattern("EEEE, d MMMM")),
                 dark, select, edit, toggle, Modifier.fillMaxSize().blockWhen(date != selected),
             )
         }

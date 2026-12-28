@@ -15,8 +15,12 @@ import org.junit.runner.RunWith
  */
 @RunWith(AndroidJUnit4::class)
 class PlannerInteractionTest {
-    /** Launches an empty session per test and advances Compose's motion clock between assertions. */
-    @get:Rule
+    /** Starts a new file before the launcher so tests never see or modify personal data. */
+    @get:Rule(order = 0)
+    val storage = PlannerFileRule()
+
+    /** Launches an empty planner per test and advances Compose's motion clock between assertions. */
+    @get:Rule(order = 1)
     val screen = createAndroidComposeRule<MainActivity>()
 
     /** Opens the current surface's Add action and fills only the required name. */
@@ -28,6 +32,7 @@ class PlannerInteractionTest {
     /** Confirms a real save, preserving the editor exit animation in the test path. */
     private fun submit() {
         screen.onNodeWithTag("save").performClick()
+        screen.waitUntil(10_000) { screen.onAllNodesWithTag("title").fetchSemanticsNodes().isEmpty() }
         screen.onNodeWithTag("title").assertDoesNotExist()
     }
 
@@ -58,6 +63,9 @@ class PlannerInteractionTest {
         screen.onNodeWithText("Calendar ↑").performClick()
         screen.onNodeWithText("New sketch").assertIsDisplayed()
         screen.onNodeWithContentDescription("Complete New sketch").performClick()
+        screen.waitUntil(10_000) {
+            screen.onAllNodesWithText("1 of 1 complete").fetchSemanticsNodes().isNotEmpty()
+        }
         screen.onNodeWithText("1 of 1 complete").assertIsDisplayed()
         screen.onNodeWithText("Done").performClick()
         screen.onNodeWithText("Today").performClick()

@@ -23,6 +23,8 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -42,7 +44,7 @@ import kotlinx.coroutines.launch
  * accepted the save or discard. The modal owns focus and blocks underlying navigation.
  *
  * @param session Null when closed. A restored draft is treated like a new entrance.
- * @param items The session schedule, used to warn about overlapping intervals.
+ * @param items Room window around the draft date, null if conflict checks failed.
  * @param dark Selects the reference category accents.
  * @param change Applies a field transformation to the ViewModel's latest draft.
  * @param close Requests cancellation, which may first require confirmation.
@@ -52,7 +54,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun PlannerEditor(
     session: EditorState?,
-    items: List<PlanItem>,
+    items: List<PlanItem>?,
     dark: Boolean,
     change: ((PlannerDraft) -> PlannerDraft) -> Unit,
     close: () -> Unit,
@@ -147,7 +149,7 @@ private fun Modifier.stage(progress: Animatable<Float, AnimationVector1D>): Modi
  * without a platform dialog. Category glow follows the current draft with a 400 ms tween.
  *
  * @param session The currently rendered fields, errors and edit mode.
- * @param items Other items against which to check the proposed time block.
+ * @param items Nearby items for overlap checks. Null indicates an unavailable check.
  * @param dark Resolves light and dark category colors.
  * @param groups Four motion values for text, category, timing and submission.
  * @param change Sends edits upward without storing another copy of field values.
@@ -158,7 +160,7 @@ private fun Modifier.stage(progress: Animatable<Float, AnimationVector1D>): Modi
 @Composable
 internal fun EditorSheet(
     session: EditorState,
-    items: List<PlanItem>,
+    items: List<PlanItem>?,
     dark: Boolean,
     groups: List<Animatable<Float, AnimationVector1D>>,
     change: ((PlannerDraft) -> PlannerDraft) -> Unit,
@@ -179,7 +181,7 @@ internal fun EditorSheet(
     LaunchedEffect(invalidTitle) { if (invalidTitle) scroll.scrollTo(0) }
     val overlaps = remember(items, draft) {
         val item = draft.itemOrNull()
-        item != null && items.any { item.overlaps(it) }
+        item != null && items?.any { item.overlaps(it) } == true
     }
     Surface(
         modifier = modifier, color = if (dark) Color(0xFF16161A) else Color.White,
@@ -191,14 +193,14 @@ internal fun EditorSheet(
                 .padding(horizontal = 20.dp).padding(top = 12.dp, bottom = 16.dp),
         ) {
             Column(
-                Modifier.weight(1f, fill = false).verticalScroll(scroll),
+                Modifier.weight(1f, fill = false).blockWhen(session.saving).verticalScroll(scroll),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Column(Modifier.stage(groups[0]), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(if (session.editing) "Edit plan" else "New plan",
                             Modifier.weight(1f), fontWeight = FontWeight.Black, fontSize = 24.sp)
-                        TextButton(onClick = close) { Text("Cancel") }
+                        TextButton(onClick = close, enabled = !session.saving) { Text("Cancel") }
                     }
                     Row(Modifier.fillMaxWidth().clip(CircleShape).background(palette.background).padding(4.dp)) {
                         listOf(true, false).forEach { timed ->
@@ -243,21 +245,31 @@ internal fun EditorSheet(
                 Column(Modifier.stage(groups[2]).animateContentSize()) {
                     TimeControls(draft, accent, change)
                     draft.timeError()?.let { Text(it, color = palette.error) }
+                    if (draft.timed && items == null) Text("Couldn’t check for overlaps.", color = palette.error)
                     if (overlaps) Text("Overlaps another activity. Both can be saved.", color = palette.onSurface)
                 }
             }
             Column(Modifier.stage(groups[3]), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("Temporary · Plans clear when the app stops.",
-                    Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodySmall,
-                    color = palette.onSurfaceVariant)
+                androidx.compose.animation.AnimatedVisibility(session.saveFailed) {
+                    Text("Couldn’t save on this device. Your changes are still here.",
+                        Modifier.padding(top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                        style = MaterialTheme.typography.bodyMedium, color = palette.error)
+                }
+                Spacer(Modifier.height(14.dp))
                 Button(
-                    onClick = { focus.clearFocus(); save() },
+                    onClick = { focus.clearFocus(); save() }, enabled = !session.saving,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("save"),
                     shape = RoundedCornerShape(20.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = foreground),
                 ) {
-                    Text(if (session.editing) "Save changes" else if (draft.timed) "Add activity" else "Add task",
-                        fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                    val label = when {
+                        session.saving -> "Saving…"
+                        session.saveFailed -> "Retry save"
+                        session.editing -> "Save changes"
+                        draft.timed -> "Add activity"
+                        else -> "Add task"
+                    }
+                    Text(label, fontWeight = FontWeight.Bold, fontSize = 17.sp)
                 }
             }
         }

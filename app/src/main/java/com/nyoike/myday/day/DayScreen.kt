@@ -89,6 +89,7 @@ fun rememberLocalTime(): State<LocalDateTime> {
  * @param openEditor Starts an item on the selected date and half-day or edits the supplied item.
  * @param select Highlights an item by ID and opens its full text.
  * @param toggle Changes one item's completion on every surface.
+ * @param retry Reopens a failed Room observation. Previews use the default no-op.
  */
 @Composable
 fun DayScreen(
@@ -103,6 +104,7 @@ fun DayScreen(
     openEditor: (LocalDate, Boolean, PlanItem?) -> Unit,
     select: (String, LocalDate) -> Unit,
     toggle: (String) -> Unit,
+    retry: () -> Unit = {},
 ) {
     val minute by remember(now) { derivedStateOf { now.value.truncatedTo(ChronoUnit.MINUTES) } }
     val selected = state.displayedDate(minute)
@@ -219,6 +221,16 @@ fun DayScreen(
                 add, select, edit, toggle,
                 Modifier.blockWhen(!calendarOpen).graphicsLayer { translationY = size.height * (1f - calendar) },
             )
+        }
+        androidx.compose.animation.AnimatedVisibility(
+            visible = state.loadFailed,
+            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp),
+        ) {
+            androidx.compose.material3.Snackbar(
+                action = { TextButton(onClick = retry) {
+                    Text("Retry", color = MaterialTheme.colorScheme.inversePrimary)
+                } },
+            ) { Text("Couldn’t load plans from this device.") }
         }
     }
 }

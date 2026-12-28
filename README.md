@@ -8,24 +8,24 @@ My Day is an offline Android planner under development. The [implementation plan
 - Use **+ Add** on the clock, details or calendar. Pick **Task** for an optional deadline or **Activity** for a time block. Tap the times for minute precision, or drag the ribbon to move the whole block. Select **Next day** for an overnight end.
 - Tap a colored arc to open its entry. Tap the dial for the complete agenda. The checkboxes and **Edit** actions work from both details and calendar.
 - Tap **AM** or **PM** to flip the schedule. The dial and digital time always show device time. Use the sun or moon to change the palette.
-- **Phase 1 uses temporary storage.** Entries survive rotation while the Activity's ViewModel is retained. Closing the activity permanently, force-stopping the app or losing its process clears the schedule. Phase 2 adds durable storage. Avoid relying on this build for important reminders.
+- **Plans are saved locally.** Reopen My Day and choose the same date to find saved tasks, activities, notes and completion. If a write fails, the editor keeps the draft and offers **Retry save**. Clearing storage or uninstalling removes local records. Automatic backup and device transfer are excluded. See the [storage guide](docs/persistence.md).
 
-The [Phase 0 record](docs/phase-0.md) describes the recovered build. The `myday-phase-0` tag keeps the original launcher available for comparison.
+The `myday-phase-1` tag preserves the previous in-memory planner. The [Phase 0 record](docs/phase-0.md) describes the recovered build. The `myday-phase-0` tag keeps the original launcher available for comparison.
 
 ## Build on a development machine
 
 Use JDK 21 to run the Gradle daemon, the Android SDK with platform 36.1 and Build Tools 36.0.0, and an Android 8.0 (API 26) or newer test device. Open the directory containing `settings.gradle.kts` in Android Studio. Let Studio create the machine-specific `local.properties`.
 
-The project uses the Gradle 9.3.1 wrapper, Android Gradle Plugin 9.1.0 with built-in Kotlin, and the matching Compose compiler plugin from the [version catalog](gradle/libs.versions.toml). Java source compatibility remains at 11. Keep the built-in Kotlin defaults enabled.
+The project uses the Gradle 9.3.1 wrapper, Android Gradle Plugin 9.1.0 with built-in Kotlin, and the matching Compose compiler plugin from the [version catalog](gradle/libs.versions.toml). Java source compatibility remains at 11. Keep the built-in Kotlin defaults enabled. KSP generates the Room implementation. Commit the exported database schemas under `app/schemas` alongside each migration.
 
 ```sh
-./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
-./gradlew --offline :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug :app:assembleDebugAndroidTest
+./gradlew --offline :app:assembleDebug :app:testDebugUnitTest :app:lintDebug :app:assembleDebugAndroidTest
 ```
 
 Run the first command online to populate missing dependencies. To diagnose a suspected cache problem, point `GRADLE_USER_HOME` at a fresh directory outside the project for both commands. A successful offline build then confirms the required artifacts are available in that directory. Preserve the existing shared cache.
 
-The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. The JVM suite includes native-rendered Robolectric API 36 tests. Its first run needs the Android runtime from Maven Central in addition to Gradle's dependencies. With only the intended device connected, run `./gradlew :app:connectedDebugAndroidTest` to exercise the shared interaction checks on Android. Reports are under `app/build/reports/`.
+The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. The JVM suite includes native-rendered Robolectric API 36 tests. Its first run needs the Android runtime from Maven Central in addition to Gradle's dependencies. The interaction tests use a dedicated test application and isolated files. On a disposable test device or emulator, run `./gradlew :app:connectedDebugAndroidTest` to exercise the shared interaction checks on Android. Reports are under `app/build/reports/`.
 
 ## Development conventions
 

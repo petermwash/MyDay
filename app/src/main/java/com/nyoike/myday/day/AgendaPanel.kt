@@ -60,7 +60,15 @@ internal fun AgendaPanel(
     Column(modifier.verticalScroll(scroll).padding(horizontal = 18.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(heading, fontSize = 22.sp, fontWeight = FontWeight.Black, color = colors.onBackground)
-        if (agenda.isEmpty()) {
+        if (state.completionFailed) {
+            Text("Couldn’t update completion. Tap the checkbox to retry.",
+                Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = colors.error)
+        }
+        if (state.loading) {
+            Text("Loading plans…", color = colors.onSurfaceVariant)
+        } else if (state.loadFailed) {
+            Text("Plans unavailable", color = colors.error)
+        } else if (agenda.isEmpty()) {
             Text("No plans yet", color = colors.onSurfaceVariant)
         } else {
             Text("${agenda.count { it.done }} of ${agenda.size} complete",
@@ -80,7 +88,7 @@ internal fun AgendaPanel(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(
-                                checked = item.done, onCheckedChange = { toggle(item.id) },
+                                checked = item.done, enabled = item.id !in state.pending, onCheckedChange = { toggle(item.id) },
                                 modifier = Modifier.semantics { contentDescription = "Complete ${item.title}" },
                             )
                             Column(

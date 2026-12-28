@@ -13,6 +13,13 @@ import org.junit.Test
 
 /** Verifies that date clipping, angular geometry and both ViewModels agree about item identity. */
 class PlannerTest {
+    /** Controls the main-thread scopes used by both injected ViewModels. */
+    @get:org.junit.Rule
+    val dispatcher = MainDispatcherRule()
+
+    /** Fresh independent records and failure controls for each scenario. */
+    private val store = PlannerFixture()
+
     /** Leap day both exercises rollover and makes accidental reliance on today visible. */
     private val day = LocalDate.of(2028, 2, 29)
 
@@ -87,7 +94,7 @@ class PlannerTest {
     @Test
     fun invalidSaveAndCancelledDiscardPreserveEveryField() {
         val handle = SavedStateHandle()
-        val editor = PlannerEditorViewModel(handle)
+        val editor = PlannerEditorViewModel(handle, store)
         editor.open(day, true)
         editor.save { fail("Blank title was submitted") }
         assertTrue(editor.uiState.value!!.attempted)
@@ -95,7 +102,7 @@ class PlannerTest {
         editor.save { fail("Implicit overnight interval was submitted") }
         editor.requestClose()
         assertTrue(editor.uiState.value!!.confirmDiscard)
-        val restored = PlannerEditorViewModel(handle)
+        val restored = PlannerEditorViewModel(handle, store)
         restored.resolveDiscard(false)
         assertEquals("Night", restored.uiState.value!!.draft.title)
         restored.requestClose()
@@ -106,15 +113,15 @@ class PlannerTest {
     /** Simulates a double submission, same-size edit and a completion made on the continuation day. */
     @Test
     fun savingUpdatesTheSharedSnapshotBeforeTheEditorDisappears() {
-        val editor = PlannerEditorViewModel(SavedStateHandle())
-        val owner = DayViewModel(SavedStateHandle())
+        val editor = PlannerEditorViewModel(SavedStateHandle(), store)
+        val owner = DayViewModel(SavedStateHandle(), store)
         editor.open(day, false)
         editor.change { it.copy(title = "Night", start = LocalTime.of(23, 0), end = LocalTime.of(1, 0), nextDay = true) }
         var saves = 0
         repeat(2) {
             editor.save {
                 assertNotNull(editor.uiState.value)
-                owner.accept(it)
+                owner.reveal(it)
                 saves++
             }
         }
@@ -127,7 +134,7 @@ class PlannerTest {
         assertTrue(owner.uiState.value.items.arcs(day, false).single().item.done)
         editor.open(day.plusDays(1), true, owner.uiState.value.items.single())
         editor.change { it.copy(start = LocalTime.of(22, 0)) }
-        editor.save(owner::accept)
+        editor.save(owner::reveal)
         val state = owner.uiState.value
         assertEquals(item.id, state.items.single().id)
         assertEquals(300f, state.items.arcs(day, false).single().startDegrees)
@@ -138,11 +145,11 @@ class PlannerTest {
     /** Due and anytime tasks must appear once, in agenda order, without an artificial time block. */
     @Test
     fun tasksDoNotBorrowTimeFromAnActivityDraft() {
-        val owner = DayViewModel(SavedStateHandle())
+        val owner = DayViewModel(SavedStateHandle(), store)
         val anytime = PlannerDraft("a", day, "Shop", timed = false, nextDay = true)
         val due = anytime.copy(id = "b", hasDue = true)
-        owner.accept(anytime.itemOrNull()!!)
-        owner.accept(due.itemOrNull()!!)
+        store.rows.value = listOf(anytime.itemOrNull()!!, due.itemOrNull()!!)
+        owner.reveal(store.rows.value.last())
         val state = owner.uiState.value
         assertEquals(DaySurface.Details, state.surface)
         assertEquals(listOf("b", "a"), state.items.agenda(day).map { it.id })

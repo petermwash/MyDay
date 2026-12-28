@@ -132,6 +132,29 @@ class DayRenderingTest {
     }
 
     /**
+     * The editor keeps a valid draft on a failed write. The retry control must remain
+     * reachable at double text size and become unavailable while the request is pending.
+     */
+    @Test
+    @Config(qualifiers = "w320dp-h740dp-normal-mdpi", fontScale = 2f)
+    fun failedSaveExposesOneAccessibleRetry() {
+        val draft = entries.last().toDraft()
+        val state = mutableStateOf(EditorState(draft, saveFailed = true))
+        screen.setContent {
+            MyDayTheme(true) {
+                EditorSheet(state.value, emptyList(), true, remember { List(4) { Animatable(1f) } },
+                    {}, {}, { state.value = state.value.copy(saving = true, saveFailed = false) },
+                    Modifier.fillMaxWidth())
+            }
+        }
+        screen.onNodeWithText("Couldn’t save", substring = true).assertIsDisplayed()
+        screen.onNodeWithTag("title").assertTextContains(draft.title)
+        capture("retry-large-text")
+        screen.onNodeWithText("Retry save").assertIsDisplayed().performClick()
+        screen.onNodeWithTag("save").assertIsNotEnabled()
+    }
+
+    /**
      * Interrupts the flip, then completes a second change. The last destination wins and
      * only the crossing interval remains on the PM side. The frozen local time is unchanged.
      */

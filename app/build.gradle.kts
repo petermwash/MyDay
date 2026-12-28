@@ -3,6 +3,8 @@ import org.jetbrains.dokka.gradle.engine.parameters.VisibilityModifier
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.ksp)
+    alias(libs.plugins.androidx.room)
     alias(libs.plugins.dokka)
 }
 
@@ -21,7 +23,7 @@ android {
         versionCode = 1
         versionName = "1.0"
 
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunner = "com.nyoike.myday.PlannerTestRunner"
     }
 
     buildTypes {
@@ -45,9 +47,24 @@ android {
     sourceSets.named("test") {
         kotlin.directories += "src/androidTest/java"
     }
+    // Host Android tests read the debug variant's APK assets. The Room plugin adds
+    // schemas to the device test APK separately. Release builds include neither.
+    sourceSets.named("debug") { assets.directories += "schemas" }
+}
+
+// Check exported identities and DDL into Git for reproducible, populated upgrade tests.
+room {
+    schemaDirectory("$projectDir/schemas")
 }
 
 dependencies {
+    implementation(libs.androidx.room.runtime)
+    ksp(libs.androidx.room.compiler)
+    testImplementation(libs.androidx.room.testing)
+    testImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.room.testing)
+    testImplementation(libs.kotlinx.coroutines.test)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)

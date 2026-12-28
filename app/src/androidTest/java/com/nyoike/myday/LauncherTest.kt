@@ -17,8 +17,12 @@ import org.junit.runner.RunWith
  */
 @RunWith(AndroidJUnit4::class)
 class LauncherTest {
+    /** Starts a new file before the launcher so tests never see or modify personal data. */
+    @get:Rule(order = 0)
+    val storage = PlannerFileRule()
+
     /** Starts the registered Android launcher and waits for the initial composition. */
-    @get:Rule
+    @get:Rule(order = 1)
     val screen = createAndroidComposeRule<MainActivity>()
 
     /** Prevents changes to the application ID or launcher from silently breaking installation. */
