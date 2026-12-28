@@ -1,3 +1,12 @@
 <resources>
     <string name="app_name">My Day</string>
+    <string name="unlock_title">Unlock My Day</string>
+    <string name="unlock_subtitle">Verify your identity to continue.</string>
+    <string name="unlock_action">Unlock</string>
+    <string name="use_screen_lock">Use screen lock</string>
+    <string name="setup_screen_lock">Open security settings</string>
+    <string name="screen_lock_required">Set a PIN, pattern or password in device settings to protect My Day.</string>
+    <string name="screen_locked">Use your biometrics or device screen lock.</string>
+    <string name="auth_cancelled">Verify your identity to continue.</string>
+    <string name="auth_unavailable">Couldn’t start verification. Check your device security settings and try again.</string>
 </resources>

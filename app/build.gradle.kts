@@ -58,6 +58,8 @@ room {
 }
 
 dependencies {
+    implementation(libs.androidx.biometric)
+    implementation(libs.androidx.core.splashscreen)
     implementation(libs.androidx.work.runtime)
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.datastore.preferences)

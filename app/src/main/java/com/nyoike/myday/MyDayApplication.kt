@@ -1,6 +1,8 @@
 package com.nyoike.myday
 
 import android.app.Application
+import androidx.activity.ComponentActivity
+import com.nyoike.myday.access.*
 import com.nyoike.myday.day.data.AppearanceStore
 import com.nyoike.myday.day.data.PlannerDatabase
 import com.nyoike.myday.day.data.RoomPlannerRepository
@@ -34,6 +36,15 @@ open class MyDayApplication : Application() {
             }
         }
     }
+
+    /**
+     * Install the system verifier for this Activity before it starts. An authentication
+     * result can survive configuration changes, so reattach the pending challenge type.
+     * Only the isolated test application replaces this factory.
+     */
+    internal open fun authenticator(
+        host: ComponentActivity, initial: Challenge, result: (Challenge, Verification) -> Unit,
+    ): DeviceAuthenticator = AndroidAuthenticator(host, initial, result)
 
     /** Separate appearance preferences keep theme changes independent of Room invalidation. */
     open val appearance: AppearanceStore? by lazy { AppearanceStore(this) }

@@ -1,8 +1,6 @@
 package com.nyoike.myday.business
 
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -62,37 +60,14 @@ internal class BusinessActions(
  * Back closes the current tab first, while modal sheets own their own Back handling.
  */
 @Composable
-internal fun BusinessRoute(state: BusinessState, model: BusinessViewModel, dark: Boolean, setDark: (Boolean) -> Unit) {
-    val create = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) {
-        if (it != null) model.document(it.toString(), false)
-    }
-    val read = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
-        if (it != null) model.document(it.toString(), true)
-    }
-    // Keep neither a cleanup authorization nor a financial report in the Activity registry.
-    // If the Activity is destroyed before selection, a new explicit request is necessary.
-    var requested by remember { mutableStateOf<CleanupRequest?>(null) }
-    var exporting by remember { mutableStateOf<MonthView?>(null) }
-    val verify = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val request = requested
-        requested = null
-        if (uri != null && request != null) model.document(uri.toString(), true, request)
-    }
-    val report = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
-        val selected = exporting
-        exporting = null
-        if (uri != null && selected != null) model.saveReport(uri.toString(), selected)
-    }
+internal fun BusinessRoute(
+    state: BusinessState, model: BusinessViewModel, documents: BusinessDocuments, dark: Boolean, setDark: (Boolean) -> Unit,
+) {
     val actions = BusinessActions({ model.navigate(false) }, model::choose, model::page, model::begin, model::search,
-        model::configure, model::start, { restore ->
-            if (restore) read.launch(arrayOf("*/*")) else create.launch("MyDay-ledger-${state.today}.myday")
-        }, model::reload, model::dismiss, model::refreshMonths, model::review, { request ->
-            requested = request
-            verify.launch(arrayOf("*/*"))
-        }, { view ->
-            exporting = view
-            report.launch("MyDay-${view.report.period}.txt")
-        }, model::addBusiness, model::switchBusiness, model::renameBusiness,
+        model::configure, model::start, { restore -> documents.document(restore, state.today) },
+        model::reload, model::dismiss, model::refreshMonths, model::review,
+        { request -> documents.document(true, state.today, request) }, documents::export,
+        model::addBusiness, model::switchBusiness, model::renameBusiness,
         model::beginCost, model::stopCost, model::payCost)
     BackHandler(state.open && state.editor == null && state.cost == null && state.transfer == null) {
         when {
