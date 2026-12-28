@@ -7,10 +7,12 @@ My Day is an offline Android planner under development. The [implementation plan
 - Tap a weekday, swipe the dock by a week or swipe the clock by a day. In **Calendar**, tap the month to jump to a date or swipe the carousel. **Today** returns to local time.
 - Use **+ Add** on the clock, details or calendar. Pick **Task** for an optional deadline or **Activity** for a time block. Tap the times for minute precision, or drag the ribbon to move the whole block. Select **Next day** for an overnight end.
 - Tap a colored arc to open its entry. Tap the dial for the complete agenda. The checkboxes and **Edit** actions work from both details and calendar.
-- Tap **AM** or **PM** to flip the schedule. The dial and digital time always show device time. Use the sun or moon to change the palette.
+- Tap **AM** or **PM** to flip the schedule. The dial and digital time always show device time. Use the sun or moon to change the palette. My Day remembers your choice.
+- Open the three-dot menu on a card in **Day details** or **Calendar**. **Reschedule** moves the original, **Duplicate** opens an unchecked copy for review and **Delete** asks for confirmation. For an unfinished plan, choose **Reschedule** and tap **Tomorrow** to move it without retyping anything.
+- Tap **Undo** after deleting, editing, moving or changing completion. The most recent action is available for ten seconds, extended by your accessibility settings. After the message disappears there is no recovery bin.
 - **Plans are saved locally.** Reopen My Day and choose the same date to find saved tasks, activities, notes and completion. If a write fails, the editor keeps the draft and offers **Retry save**. Clearing storage or uninstalling removes local records. Automatic backup and device transfer are excluded. See the [storage guide](docs/persistence.md).
 
-The `myday-phase-1` tag preserves the previous in-memory planner. The [Phase 0 record](docs/phase-0.md) describes the recovered build. The `myday-phase-0` tag keeps the original launcher available for comparison.
+The `myday-phase-2` tag keeps the first Room version available for comparison. The `myday-phase-1` tag preserves the previous in-memory planner. The [Phase 0 record](docs/phase-0.md) describes the recovered build. The `myday-phase-0` tag keeps the original launcher available for comparison.
 
 ## Build on a development machine
 

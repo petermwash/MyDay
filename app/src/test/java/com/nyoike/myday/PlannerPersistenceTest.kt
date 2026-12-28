@@ -40,8 +40,8 @@ class PlannerPersistenceTest {
         store.failWrites = true
         val gate = CompletableDeferred<Unit>()
         store.gate = gate
-        editor.save(day::reveal)
-        editor.save(day::reveal)
+        editor.save(day::savedPlan)
+        editor.save(day::savedPlan)
         editor.requestClose()
         editor.change { it.copy(title = "Too late") }
         assertTrue(editor.uiState.value!!.saving)
@@ -55,13 +55,13 @@ class PlannerPersistenceTest {
         assertNull(day.uiState.value.date)
         assertTrue(store.rows.value.isEmpty())
         store.failWrites = false
-        editor.save(day::reveal)
+        editor.save(day::savedPlan)
         assertNull(editor.uiState.value)
         assertEquals(future, day.uiState.value.date)
         assertEquals(original.id, day.uiState.value.selectedId)
         assertEquals(original.itemOrNull(), day.uiState.value.items.single())
         assertEquals(2, store.writes)
-        assertEquals(setOf("date", "selection", "surface", "morning", "dark"), navigation.keys())
+        assertEquals(setOf("date", "selection", "surface", "morning", "dark", "notice", "deleting"), navigation.keys())
         val restoredNavigation = SavedStateHandle(navigation.keys().associateWith { navigation.get<Any>(it) })
         val recreated = DayViewModel(restoredNavigation, store, today)
         assertEquals(day.uiState.value, recreated.uiState.value)

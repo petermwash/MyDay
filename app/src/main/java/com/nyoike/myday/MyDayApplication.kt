@@ -1,6 +1,7 @@
 package com.nyoike.myday
 
 import android.app.Application
+import com.nyoike.myday.day.data.AppearanceStore
 import com.nyoike.myday.day.data.PlannerDatabase
 import com.nyoike.myday.day.data.RoomPlannerRepository
 import com.nyoike.myday.day.model.PlannerRepository
@@ -14,6 +15,9 @@ import com.nyoike.myday.day.model.PlannerRepository
  * the interaction suite cannot seed, edit or clear someone's personal schedule.
  */
 open class MyDayApplication : Application() {
+    /** Separate appearance preferences keep theme changes independent of Room invalidation. */
+    open val appearance: AppearanceStore? by lazy { AppearanceStore(this) }
+
     /** Lazily creates exactly one production store for this application process. */
     open val planner: PlannerRepository by lazy {
         RoomPlannerRepository(PlannerDatabase.open(this).plans())

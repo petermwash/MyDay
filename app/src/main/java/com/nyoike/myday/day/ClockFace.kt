@@ -41,6 +41,7 @@ import kotlin.math.sin
  * @param arcs Projected intervals for this face. Category labels yield to entries crossing twelve.
  * @param selectedId ID driving selection highlighting across all surfaces.
  * @param currentMinute Minute relative to the current period or null outside the live window.
+ * @param liveMinute Instant for resolving activity markers across clock changes. Null in previews.
  * @param compact Hides schedule tracks when the details panel needs a small inset clock.
  */
 @Composable
@@ -53,6 +54,7 @@ fun ClockFace(
     arcs: List<ScheduleArc> = emptyList(),
     selectedId: String? = null,
     currentMinute: Int? = null,
+    liveMinute: java.time.Instant? = null,
 ) {
     val ink = MaterialTheme.colorScheme.onBackground
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
@@ -127,7 +129,7 @@ fun ClockFace(
                 }
             }
         }) { }
-        ScheduleTracks(arcs, selectedId, currentMinute, colors, compact)
+        ScheduleTracks(arcs, selectedId, currentMinute, colors, compact, liveMinute)
         Canvas(Modifier.fillMaxSize()) {
             val angles = now.value.toLocalTime().clockAngles()
             val radius = size.minDimension * proportion

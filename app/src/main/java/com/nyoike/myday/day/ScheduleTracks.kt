@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.nyoike.myday.day.model.ScheduleArc
+import com.nyoike.myday.day.model.boundaryInstant
 import com.nyoike.myday.ui.theme.ClockColors
 import kotlin.math.*
 
@@ -57,6 +58,7 @@ internal fun List<ScheduleArc>.hit(x: Float, y: Float): String? {
  * @param selectedId Identity highlighted by a save, card selection or direct arc tap.
  * @param currentMinute Minute within the actual visible half-day, null while browsing another one.
  * @param colors Palette interpolated by the theme reveal.
+ * @param liveMinute Checks the actual instant as well as the local minute for repeated times.
  * @param compact Whether to show only the active outline around the inset details clock.
  */
 @Composable
@@ -66,7 +68,15 @@ internal fun ScheduleTracks(
     currentMinute: Int?,
     colors: ClockColors,
     compact: Boolean,
+    liveMinute: java.time.Instant?,
 ) {
+    val activeIds = remember(arcs, currentMinute, liveMinute) {
+        arcs.filter { arc ->
+            currentMinute != null && currentMinute in arc.first until arc.last && !arc.item.done &&
+                (liveMinute == null || arc.item.zoneId == null ||
+                    (liveMinute >= arc.item.boundaryInstant(false) && liveMinute < arc.item.boundaryInstant(true)))
+        }.mapTo(mutableSetOf()) { it.item.id }
+    }
     val selected = arcs.find { it.item.id == selectedId }
     var previous by remember { mutableStateOf<ScheduleArc?>(null) }
     SideEffect { if (selected != null) previous = selected }
@@ -87,7 +97,7 @@ internal fun ScheduleTracks(
         if (diameter <= 0f) return@Canvas
         if (!compact) for (arc in arcs) {
             val active = arc.item.id == selectedId
-            val current = currentMinute != null && currentMinute in arc.first until arc.last && !arc.item.done
+            val current = arc.item.id in activeIds
             val track = arc.item.activity!!.track
             val r = diameter * arc.radius()
             val width = diameter * BAND * 0.91f / arc.lanes

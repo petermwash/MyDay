@@ -1,6 +1,8 @@
 package com.nyoike.myday
 
 import com.nyoike.myday.day.model.PlanItem
+import com.nyoike.myday.day.model.PlanChange
+import com.nyoike.myday.day.model.PlanConflict
 import com.nyoike.myday.day.model.PlannerRepository
 import java.io.IOException
 import java.time.LocalDate
@@ -59,17 +61,14 @@ internal class PlannerFixture : PlannerRepository {
         }
     }
 
-    /** Pauses before acknowledgement when requested and publishes one record per ID. */
-    override suspend fun save(item: PlanItem) {
+    /** Simulates the same conditional transaction as SQLite, optionally delaying or rejecting it. */
+    override suspend fun commit(change: PlanChange) {
         writes++
         gate?.await()
         if (failWrites) throw IOException()
-        rows.value = rows.value.filterNot { it.id == item.id } + item
-    }
-
-    /** Simulates an acknowledged or rejected completion change without affecting other items. */
-    override suspend fun setDone(id: String, done: Boolean) {
-        if (failWrites) throw IOException()
-        rows.value = rows.value.map { if (it.id == id) it.copy(done = done) else it }
+        val current = rows.value.find { it.id == change.id }
+        if (current == change.after) return
+        if (current != change.before) throw PlanConflict()
+        rows.value = rows.value.filterNot { it.id == change.id } + listOfNotNull(change.after)
     }
 }

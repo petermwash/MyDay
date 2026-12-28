@@ -6,6 +6,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
+import com.nyoike.myday.day.PlanActions
+import com.nyoike.myday.day.DeletePlanDialog
+import com.nyoike.myday.day.DayNoticeBar
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -19,6 +26,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nyoike.myday.day.PlannerEditor
 import com.nyoike.myday.day.PlannerEditorViewModel
 import com.nyoike.myday.day.DayScreen
+import com.nyoike.myday.day.DaySurface
 import com.nyoike.myday.day.DayViewModel
 import com.nyoike.myday.day.rememberLocalTime
 import com.nyoike.myday.ui.theme.MyDayTheme
@@ -33,9 +41,10 @@ class MainActivity : ComponentActivity() {
      * saved-state handles. Factory initialization never opens SQLite on the main thread.
      */
     private val factory by lazy {
-        val planner = (application as MyDayApplication).planner
+        val app = application as MyDayApplication
+        val planner = app.planner
         viewModelFactory {
-            initializer { DayViewModel(createSavedStateHandle(), planner) }
+            initializer { DayViewModel(createSavedStateHandle(), planner, appearance = app.appearance) }
             initializer { PlannerEditorViewModel(createSavedStateHandle(), planner) }
         }
     }
@@ -59,7 +68,13 @@ class MainActivity : ComponentActivity() {
             val state by day.uiState.collectAsStateWithLifecycle()
             val session by editor.uiState.collectAsStateWithLifecycle()
             val nearby by editor.nearby.collectAsStateWithLifecycle()
-            val now = rememberLocalTime()
+            val sample = rememberLocalTime(
+                showHands = state.surface != DaySurface.Calendar && session == null && state.deleting == null,
+            )
+            val now = remember(sample) { derivedStateOf { sample.value.toLocalDateTime() } }
+            val liveMinute by remember(sample) {
+                derivedStateOf { sample.value.toInstant().truncatedTo(java.time.temporal.ChronoUnit.MINUTES) }
+            }
             val today by remember(now) { derivedStateOf { now.value.toLocalDate() } }
             LaunchedEffect(today) { day.updateToday(today) }
             val dark = state.dark ?: isSystemInDarkTheme()
@@ -69,16 +84,27 @@ class MainActivity : ComponentActivity() {
                 bars.isAppearanceLightNavigationBars = !dark
             }
             MyDayTheme(dark) {
-                DayScreen(
-                    state = state, dark = dark, now = now, retry = day::reload,
-                    show = day::show, chooseDate = day::selectDate, today = day::followNow,
-                    setDark = day::setDark, setMorning = day::setMorning,
-                    openEditor = editor::open, select = day::selectItem, toggle = day::toggleDone,
-                )
+                val actions = remember { PlanActions(editor::duplicate, editor::reschedule, day::requestDelete) }
+                Column(Modifier.fillMaxSize()) {
+                    Box(Modifier.weight(1f)) {
+                        DayScreen(
+                            state = state, dark = dark, now = now, retry = day::reload,
+                            actions = actions, liveMinute = liveMinute,
+                            show = day::show, chooseDate = day::selectDate, today = day::followNow,
+                            setDark = day::setDark, setMorning = day::setMorning,
+                            openEditor = editor::open, select = day::selectItem, toggle = day::toggleDone,
+                        )
+                    }
+                    DayNoticeBar(
+                        state.notice, session != null || state.deleting != null || state.pending.isNotEmpty(),
+                        day::resolveNotice,
+                    )
+                }
+                state.deleting?.let { DeletePlanDialog(it, day::resolveDelete) }
                 PlannerEditor(
                     session = session, items = nearby, dark = dark, change = editor::change,
                     close = editor::requestClose, discard = editor::resolveDiscard,
-                    save = { editor.save(day::reveal) },
+                    save = { editor.save(day::savedPlan) },
                 )
             }
         }

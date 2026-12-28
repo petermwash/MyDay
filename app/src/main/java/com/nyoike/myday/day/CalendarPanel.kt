@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -92,8 +93,11 @@ fun WeekDock(
                 ) else Modifier
                 Column(
                     Modifier.weight(1f).clip(RoundedCornerShape(20.dp)).then(highlight)
-                        .selectable(active, role = Role.Button) { chooseDate(date) }
-                        .semantics { contentDescription = date.toString() }
+                        .selectable(active, enabled = date.year in 1..9999, role = Role.Button) { chooseDate(date) }
+                        .semantics {
+                            contentDescription = date.toString()
+                            if (date == today) stateDescription = "Today"
+                        }
                         .padding(vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
@@ -125,6 +129,8 @@ fun WeekDock(
  * @param chooseDate Pins the date after a swipe settles or a side item is tapped.
  * @param close Returns to the dial without clearing a pinned day.
  * @param today Returns to live date tracking and closes the calendar.
+ * @param actions Per-plan commands shared with details.
+ * @param currentDate Real local date for the independent today marker.
  * @param modifier Layer translation supplied by the parent during the 650 ms transition.
  */
 @Composable
@@ -140,10 +146,15 @@ fun CalendarPanel(
     edit: (PlanItem) -> Unit,
     toggle: (String) -> Unit,
     modifier: Modifier = Modifier,
+    actions: PlanActions = PlanActions(),
+    currentDate: LocalDate = LocalDate.now(),
 ) {
     var picking by remember { mutableStateOf(false) }
-    val pivot = Int.MAX_VALUE / 2
-    val pager = rememberPagerState(initialPage = pivot + selected.toEpochDay().toInt()) { Int.MAX_VALUE }
+    // Use the exact civil-date range accepted by Material's picker, including leap days.
+    val pivot = -LocalDate.of(1, 1, 1).toEpochDay().toInt()
+    val pager = rememberPagerState(initialPage = pivot + selected.toEpochDay().toInt()) {
+        pivot + LocalDate.of(9999, 12, 31).toEpochDay().toInt() + 1
+    }
     val scope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme
     val latestChoice by rememberUpdatedState(chooseDate)
@@ -197,13 +208,19 @@ fun CalendarPanel(
                         .background(if (active) colors.primary.copy(alpha = 0.12f) else Color.Transparent)
                         .selectable(active, role = Role.Button) {
                             scope.launch { pager.animateScrollToPage(page) }
-                        }.semantics { contentDescription = date.toString() },
+                        }.semantics {
+                            contentDescription = date.toString()
+                            if (date == currentDate) stateDescription = "Today"
+                        },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
                     Text(date.format(DateTimeFormatter.ofPattern("EEE")), color = colors.onSurfaceVariant)
                     Text(date.dayOfMonth.toString(), color = colors.onBackground,
                         fontWeight = FontWeight.Bold, fontSize = 24.sp)
+                    Box(Modifier.size(5.dp).background(
+                        if (date == currentDate) colors.primary else Color.Transparent, RoundedCornerShape(3.dp),
+                    ))
                 }
             }
         }
@@ -220,7 +237,7 @@ fun CalendarPanel(
         ) { (date, snapshot) ->
             AgendaPanel(
                 snapshot, date, date.format(DateTimeFormatter.ofPattern("EEEE, d MMMM")),
-                dark, select, edit, toggle, Modifier.fillMaxSize().blockWhen(date != selected),
+                dark, select, edit, toggle, Modifier.fillMaxSize().blockWhen(date != selected), actions,
             )
         }
         Box(Modifier.fillMaxWidth().padding(horizontal = 18.dp), contentAlignment = Alignment.CenterEnd) {

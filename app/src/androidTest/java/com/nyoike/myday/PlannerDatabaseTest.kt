@@ -13,7 +13,8 @@ import com.nyoike.myday.day.model.agenda
 import com.nyoike.myday.day.model.arcs
 import java.time.LocalDate
 import java.time.LocalTime
-import java.time.ZoneId
+import com.nyoike.myday.day.model.PlanChange
+import com.nyoike.myday.day.model.PlanConflict
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -50,6 +51,7 @@ class PlannerDatabaseTest {
     private val shift = PlanItem(
         "shift", day, "Delivery", "Return the keys",
         ActivitySlot(LocalTime.of(23, 30), LocalTime.of(0, 30), true, Track.Collaboration),
+        zoneId = "Africa/Nairobi",
     )
 
     /** Cleans up this fixture only, even when a migration or assertion fails. */
@@ -79,28 +81,33 @@ class PlannerDatabaseTest {
     @Test
     fun savedPlansSurviveReopeningAndRemainEditable() {
         val anytime = PlanItem("any", day, "Delivery")
-        val due = anytime.copy(id = "due", due = LocalTime.of(9, 17), notes = "Check stock")
+        val due = anytime.copy(id = "due", due = LocalTime.of(9, 17), notes = "Check stock", zoneId = "Asia/Tokyo")
         val moved = due.copy(date = day.plusDays(8))
         val changed = shift.copy(
             title = "Morning shift", done = true,
             activity = ActivitySlot(LocalTime.of(11, 45), LocalTime.of(12, 15), false, Track.Focus),
         )
         withDatabase { db ->
-            val store = RoomPlannerRepository(db.plans()) { ZoneId.of("Africa/Nairobi") }
+            val store = RoomPlannerRepository(db.plans())
             assertTrue(store.observe(day).first().isEmpty())
-            listOf(shift, anytime, due).forEach { store.save(it) }
-            store.setDone(shift.id, true)
-            store.save(shift)
+            listOf(shift, anytime, due).forEach { store.commit(PlanChange(null, it)) }
+            store.commit(PlanChange(shift, shift.copy(done = true)))
+            try {
+                store.commit(PlanChange(null, shift))
+                fail("A stale retry overwrote completion")
+            } catch (_: PlanConflict) {
+                assertTrue(db.plans().find(shift.id)!!.done)
+            }
         }
         withDatabase { db ->
-            val store = RoomPlannerRepository(db.plans()) { ZoneId.of("Asia/Tokyo") }
+            val store = RoomPlannerRepository(db.plans())
             val rows = store.observe(day).first()
             assertEquals(listOf(due, shift.copy(done = true), anytime), rows.agenda(day))
             assertEquals(shift.copy(done = true), store.observe(day.plusDays(1)).first().single())
             assertEquals(15f, rows.arcs(day, false).single().sweepDegrees)
             assertNull(db.plans().find(anytime.id)!!.zoneId)
-            store.save(moved)
-            store.save(changed)
+            store.commit(PlanChange(due, moved))
+            store.commit(PlanChange(shift.copy(done = true), changed))
         }
         withDatabase { db ->
             val store = RoomPlannerRepository(db.plans())
@@ -122,14 +129,14 @@ class PlannerDatabaseTest {
             val midnight = shift.copy(id = "ends", activity = shift.activity!!.copy(end = LocalTime.MIDNIGHT))
             val duplicate = shift.copy(id = "other")
             val tomorrow = PlanItem("task", day.plusDays(1), "Delivery")
-            listOf(midnight, shift, duplicate, tomorrow).forEach { store.save(it) }
+            listOf(midnight, shift, duplicate, tomorrow).forEach { store.commit(PlanChange(null, it)) }
             assertEquals(3, store.observe(day).first().size)
             assertEquals(listOf(duplicate, shift, tomorrow), store.observe(tomorrow.date).first())
             assertEquals(4, store.observe(day, tomorrow.date).first().size)
-            store.setDone(shift.id, true)
-            store.setDone(shift.id, true)
+            store.commit(PlanChange(shift, shift.copy(done = true)))
+            store.commit(PlanChange(shift, shift.copy(done = true)))
             assertEquals(listOf(shift.id), store.observe(day).first().filter { it.done }.map { it.id })
-            store.setDone(shift.id, false)
+            store.commit(PlanChange(shift.copy(done = true), shift))
             assertTrue(store.observe(day).first().none { it.done })
         }
     }
@@ -178,14 +185,63 @@ class PlannerDatabaseTest {
             )
         }
         migrations.runMigrationsAndValidate(file, 2, true, PlannerDatabase.migration1To2).close()
+        migrations.runMigrationsAndValidate(file, 3, true, PlannerDatabase.migration2To3).close()
         withDatabase { db ->
             val store = RoomPlannerRepository(db.plans())
-            val task = PlanItem("task", day, "Order", due = LocalTime.of(1, 15))
-            assertEquals(listOf(task, shift.copy(done = true)), store.observe(day).first().agenda(day))
-            assertEquals(shift.copy(done = true), store.observe(day.plusDays(1)).first().single())
+            val task = PlanItem("task", day, "Order", due = LocalTime.of(1, 15), zoneId = null)
+            assertEquals(listOf(task, shift.copy(done = true, zoneId = null)), store.observe(day).first().agenda(day))
+            assertEquals(shift.copy(done = true, zoneId = null), store.observe(day.plusDays(1)).first().single())
             assertNull(db.plans().find(shift.id)!!.zoneId)
-            store.save(task.copy(title = "Order stock"))
+            store.commit(PlanChange(task, task.copy(title = "Order stock")))
             assertEquals("Order stock", db.plans().find(task.id)!!.title)
+        }
+    }
+
+    /**
+     * Removing the shared row hides both dates across a reopen. Reapplying its inverse
+     * restores notes and the original zone exactly once. A stale move then fails.
+     */
+    @Test
+    fun deleteAndConditionalRestoreSurviveReopening() {
+        val change = PlanChange(shift, null)
+        withDatabase { db ->
+            val store = RoomPlannerRepository(db.plans())
+            store.commit(change.inverse())
+            store.commit(change)
+        }
+        withDatabase { db ->
+            val store = RoomPlannerRepository(db.plans())
+            assertTrue(store.observe(day, day.plusDays(1)).first().isEmpty())
+            store.commit(change.inverse())
+            store.commit(change.inverse())
+            assertEquals(shift, store.observe(day.plusDays(1)).first().single())
+            val move = PlanChange(shift, shift.copy(date = day.plusDays(12)))
+            store.commit(move)
+            store.commit(PlanChange(move.after, move.after!!.copy(notes = "New instructions")))
+            try {
+                store.commit(move.inverse())
+                fail("Stale undo replaced a newer note")
+            } catch (_: PlanConflict) {
+                assertEquals("New instructions", db.plans().find(shift.id)!!.notes)
+            }
+        }
+    }
+
+    /** Two choices within the repeated hour must remain distinct after a real database close. */
+    @Test
+    fun repeatedHourRetainsTheSelectedOccurrence() {
+        val fall = LocalDate.of(2026, 11, 1)
+        val task = PlanItem("due", fall, "Call", due = LocalTime.of(1, 20),
+            zoneId = "America/New_York", startOffset = -18000)
+        val second = shift.copy(date = fall, activity = ActivitySlot(
+            LocalTime.of(1, 15), LocalTime.of(1, 45), false, Track.Rest),
+            zoneId = task.zoneId, startOffset = -18000, endOffset = -18000)
+        withDatabase { db ->
+            val store = RoomPlannerRepository(db.plans())
+            for (item in listOf(task, second)) store.commit(PlanChange(null, item))
+        }
+        withDatabase { db ->
+            assertEquals(listOf(task, second), RoomPlannerRepository(db.plans()).observe(fall).first())
         }
     }
 }

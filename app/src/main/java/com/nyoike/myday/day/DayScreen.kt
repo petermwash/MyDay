@@ -46,6 +46,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.nyoike.myday.ui.theme.*
+import java.time.Clock
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -59,17 +63,22 @@ import kotlinx.coroutines.launch
  * Samples wall time at second boundaries while the host is visible. A new sample on
  * resume picks up time-zone changes and clock corrections without replaying missed ticks.
  *
+ * @param clock Injectable instant source shared by hands, labels and real-time highlighting.
+ * @param showHands Whether the dial is unobscured. Hidden hands only need minute boundaries.
  * @return A stable state holder. The parent reads only its rounded minute and the
  * foreground canvas reads the full value to avoid recomposing the screen every second.
  */
 @Composable
-fun rememberLocalTime(): State<LocalDateTime> {
+fun rememberLocalTime(clock: Clock = Clock.systemUTC(), showHands: Boolean = true): State<ZonedDateTime> {
     val owner = LocalLifecycleOwner.current
-    return produceState(LocalDateTime.now(), owner) {
-        owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+    return produceState(clock.instant().atZone(ZoneId.systemDefault()), owner, clock, showHands) {
+        owner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (isActive) {
-                value = LocalDateTime.now()
-                delay(1000L - System.currentTimeMillis() % 1000L)
+                // Re-read the device zone rather than pinning it at Activity creation.
+                val sample = clock.instant()
+                value = sample.atZone(ZoneId.systemDefault())
+                val tick = if (showHands) 1000L else 60_000L
+                delay(tick - Math.floorMod(sample.toEpochMilli(), tick))
             }
         }
     }
@@ -89,6 +98,8 @@ fun rememberLocalTime(): State<LocalDateTime> {
  * @param openEditor Starts an item on the selected date and half-day or edits the supplied item.
  * @param select Highlights an item by ID and opens its full text.
  * @param toggle Changes one item's completion on every surface.
+ * @param liveMinute Minute-precision instant for distinguishing repeated hours. Null in fixed previews.
+ * @param actions Row commands shared by details and the animated calendar.
  * @param retry Reopens a failed Room observation. Previews use the default no-op.
  */
 @Composable
@@ -105,6 +116,8 @@ fun DayScreen(
     select: (String, LocalDate) -> Unit,
     toggle: (String) -> Unit,
     retry: () -> Unit = {},
+    actions: PlanActions = PlanActions(),
+    liveMinute: Instant? = null,
 ) {
     val minute by remember(now) { derivedStateOf { now.value.truncatedTo(ChronoUnit.MINUTES) } }
     val selected = state.displayedDate(minute)
@@ -180,7 +193,7 @@ fun DayScreen(
                     val displacement = with(androidx.compose.ui.platform.LocalDensity.current) { inset.toPx() }
                     FlippingClock(
                         now, colors, morning, time, details, detailsOpen, wide, displacement,
-                        am, pm, currentMinute, state.selectedId,
+                        am, pm, currentMinute, state.selectedId, liveMinute,
                         moveDay = { chooseDate(selected.plusDays(it)) },
                         select = { select(it, selected) },
                     ) { show(if (detailsOpen) DaySurface.Clock else DaySurface.Details) }
@@ -195,7 +208,7 @@ fun DayScreen(
                             bounds.blockWhen(!detailsOpen).graphicsLayer {
                                 translationX = size.width * (1f - details)
                                 alpha = details.coerceIn(0f, 1f)
-                            },
+                            }, actions,
                         )
                     }
                 }
@@ -204,7 +217,7 @@ fun DayScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Column(Modifier.weight(1f)) {
+                    Column(Modifier.weight(1f).clearAndSetSemantics { }) {
                         Text("Now", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                         Text(time, fontWeight = FontWeight.Black, fontSize = 21.sp,
                             color = MaterialTheme.colorScheme.onBackground)
@@ -220,6 +233,7 @@ fun DayScreen(
                 state, selected, dark, chooseDate, { show(DaySurface.Clock) }, today,
                 add, select, edit, toggle,
                 Modifier.blockWhen(!calendarOpen).graphicsLayer { translationY = size.height * (1f - calendar) },
+                actions, minute.toLocalDate(),
             )
         }
         androidx.compose.animation.AnimatedVisibility(
@@ -265,6 +279,7 @@ internal fun Modifier.blockWhen(blocked: Boolean): Modifier =
  * @param am Morning projection. The visible side changes only when the flip passes 90 degrees.
  * @param pm Afternoon projection, also computed from the current list of records.
  * @param currentMinute Real local minute of day, null on other dates.
+ * @param liveMinute Real instant for verifying whether an arc is active during a repeated hour.
  * @param selectedId Item highlighted on the dial.
  * @param select Opens the agenda from a tapped gradient arc.
  * @param moveDay Requests the adjacent day after a horizontal swipe. Short or cancelled
@@ -275,7 +290,7 @@ internal fun Modifier.blockWhen(blocked: Boolean): Modifier =
 private fun FlippingClock(
     now: State<LocalDateTime>, colors: ClockColors, morning: Boolean, time: String,
     details: Float, compact: Boolean, wide: Boolean, displacement: Float,
-    am: List<ScheduleArc>, pm: List<ScheduleArc>, currentMinute: Int?, selectedId: String?,
+    am: List<ScheduleArc>, pm: List<ScheduleArc>, currentMinute: Int?, selectedId: String?, liveMinute: Instant?,
     moveDay: (Long) -> Unit, select: (String) -> Unit, onClick: () -> Unit,
 ) {
     val latestMove by rememberUpdatedState(moveDay)
@@ -348,6 +363,7 @@ private fun FlippingClock(
             }
         },
         compact = compact, arcs = visible, selectedId = selectedId,
+        liveMinute = liveMinute,
         currentMinute = currentMinute?.takeIf { (it < 720) == front }?.rem(720),
     )
 }

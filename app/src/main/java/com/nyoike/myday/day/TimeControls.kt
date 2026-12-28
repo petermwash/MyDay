@@ -23,6 +23,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nyoike.myday.day.model.PlannerDraft
+import com.nyoike.myday.day.model.offsets
+import com.nyoike.myday.day.model.elapsedMinutes
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -97,8 +99,8 @@ internal fun TimeControls(
                 if (draft.timed) {
                     TimeField("End", draft.end.format(format)) { editEnd = true }
                     TimeOption("Next day", draft.nextDay) { on -> change { it.copy(nextDay = on) } }
-                    val duration = draft.minutes()
-                    if (duration in 1..1440) {
+                    val duration = draft.elapsedMinutes()
+                    if (duration != null && draft.minutes() in 1..1440) {
                         Text("Duration  ·  ${duration / 60} h ${duration % 60} min",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -106,6 +108,14 @@ internal fun TimeControls(
                 }
             }
         }
+    }
+    if (draft.timed || draft.hasDue) {
+        if (draft.zoneId != java.time.ZoneId.systemDefault().id ||
+            draft.offsets(false).size != 1 || (draft.timed && draft.offsets(true).size != 1)) {
+            Text("Time zone · ${draft.zoneId}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        OccurrencePicker(draft, false, change)
+        if (draft.timed) OccurrencePicker(draft, true, change)
     }
     editEnd?.let { end ->
         PickTime(if (end) draft.end else draft.start, { editEnd = null }) { value ->
@@ -219,5 +229,40 @@ private fun TimeRibbon(
         drawLine(accent, Offset(x, top + first * h), Offset(x, top + minOf(1f, last) * h), width, StrokeCap.Round)
         if (last > 1f) drawLine(accent, Offset(x, top), Offset(x, top + (last - 1f) * h), width, StrokeCap.Round)
         drawCircle(accent, 7.dp.toPx(), Offset(x, top + first * h))
+    }
+}
+
+/**
+ * Requests an explicit occurrence only for a repeated local time. Offset order is the
+ * chronological order of the two instants. Both choices have full-width touch targets.
+ *
+ * @param draft Current time, date, zone and previously chosen offsets.
+ * @param end True for the exclusive end, false for the start or a task deadline.
+ * @param change Applies just the chosen offset, retaining the other boundary.
+ */
+@Composable
+private fun OccurrencePicker(
+    draft: PlannerDraft, end: Boolean, change: ((PlannerDraft) -> PlannerDraft) -> Unit,
+) {
+    val choices = draft.offsets(end)
+    if (choices.size < 2) return
+    val label = if (end) "End" else if (draft.timed) "Start" else "Due"
+    val selected = if (end) draft.endOffset else draft.startOffset
+    choices.forEachIndexed { index, offset ->
+        val occurrence = if (index == 0) "first" else "second"
+        val name = "$label · $occurrence · UTC${offset.id}"
+        FilterChip(
+            selected = selected == offset.totalSeconds,
+            onClick = {
+                change { if (end) it.copy(endOffset = offset.totalSeconds)
+                    else it.copy(startOffset = offset.totalSeconds) }
+            },
+            colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+            ),
+            label = { Text(name) },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        )
     }
 }

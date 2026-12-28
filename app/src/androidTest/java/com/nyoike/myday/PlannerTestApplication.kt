@@ -12,6 +12,9 @@ import org.junit.rules.ExternalResource
 
 /** Test-only application. Access without a fixture fails before opening any production file. */
 class PlannerTestApplication : MyDayApplication() {
+    /** Disable production preferences. Storage behavior has its own disposable DataStore test. */
+    override val appearance: com.nyoike.myday.day.data.AppearanceStore? = null
+
     /** Injected by [PlannerFileRule] before the Compose Activity starts. */
     override lateinit var planner: PlannerRepository
 }

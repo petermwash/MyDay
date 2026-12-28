@@ -6,7 +6,7 @@ import com.nyoike.myday.day.model.PlannerRepository
 import com.nyoike.myday.day.model.Track
 import java.time.LocalDate
 import java.time.LocalTime
-import java.time.ZoneId
+import com.nyoike.myday.day.model.PlanChange
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -18,11 +18,9 @@ import kotlinx.coroutines.flow.map
  * so there is no application cache to update or reconcile after a failed write.
  *
  * @property dao Process-scoped access to the planner table.
- * @property zone Samples the current zone at a timed save. Tests can substitute a fixed zone.
  */
 internal class RoomPlannerRepository(
     private val dao: PlanDao,
-    private val zone: () -> ZoneId = ZoneId::systemDefault,
 ) : PlannerRepository {
     /**
      * Restricts work to the requested local dates. Conversion runs off the UI thread.
@@ -37,26 +35,20 @@ internal class RoomPlannerRepository(
             .flowOn(Dispatchers.Default)
     }
 
-    /**
-     * Encodes the form in one transaction. A task has no activity columns and an anytime
-     * task has no zone. The DAO preserves an existing time zone and completion on edits.
-     */
-    override suspend fun save(item: PlanItem) {
-        val slot = item.activity
-        dao.save(PlanRow(
-            id = item.id, day = item.date.toEpochDay(), title = item.title, notes = item.notes,
-            startMinute = slot?.start?.minuteIndex(), endMinute = slot?.end?.minuteIndex(),
-            nextDay = slot?.nextDay == true, track = slot?.track?.code(),
-            dueMinute = item.due?.minuteIndex(), done = item.done,
-            zoneId = if (slot != null || item.due != null) zone().id else null,
-        ))
-    }
-
-    /** Confirms that SQLite matched exactly one row before acknowledging a completion change. */
-    override suspend fun setDone(id: String, done: Boolean) {
-        check(dao.setDone(id, done) == 1) { "Plan no longer exists" }
+    /** Maps both snapshots losslessly so undo can restore even a legacy record with no known zone. */
+    override suspend fun commit(change: PlanChange) {
+        dao.commit(change.before?.toRow(), change.after?.toRow())
     }
 }
+
+/** Encodes the original zone and occurrence choices without deriving them from today's device zone. */
+private fun PlanItem.toRow(): PlanRow = PlanRow(
+    id = id, day = date.toEpochDay(), title = title, notes = notes,
+    startMinute = activity?.start?.minuteIndex(), endMinute = activity?.end?.minuteIndex(),
+    nextDay = activity?.nextDay == true, track = activity?.track?.code(),
+    dueMinute = due?.minuteIndex(), done = done, zoneId = zoneId,
+    startOffset = startOffset, endOffset = endOffset,
+)
 
 /** Converts a minute-precision time to a local offset without silently rounding seconds. */
 private fun LocalTime.minuteIndex(): Int {
@@ -89,5 +81,6 @@ private fun PlanRow.toItem(): PlanItem {
             Track.entries.single { it.code() == track },
         )
     }
-    return PlanItem(id, LocalDate.ofEpochDay(day), title, notes, slot, dueMinute?.localTime(), done)
+    return PlanItem(id, LocalDate.ofEpochDay(day), title, notes, slot, dueMinute?.localTime(), done,
+        zoneId, startOffset, endOffset)
 }

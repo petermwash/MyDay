@@ -3,7 +3,12 @@ package com.nyoike.myday.day
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.nyoike.myday.day.data.AppearanceStore
+import com.nyoike.myday.day.model.PlanChange
+import com.nyoike.myday.day.model.PlanConflict
 import com.nyoike.myday.day.model.PlanItem
+import java.io.IOException
+import java.io.Serializable
 import com.nyoike.myday.day.model.PlannerRepository
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -17,6 +22,14 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 
 /**
+ * A short-lived acknowledgement. Only the latest visible change can be undone.
+ *
+ * @property text Non-sensitive message announced once to assistive technology.
+ * @property undo Exact inverse command. Null for an informational message.
+ */
+data class DayNotice(val text: String, val undo: PlanChange? = null) : Serializable
+
+/**
  * Immutable browsing choices for the clock and calendar. Null values mean "follow now".
  *
  * @property date Pinned local day, independent of the live clock. Null rolls over at midnight.
@@ -27,6 +40,8 @@ import kotlinx.coroutines.launch
  * @property loading Waiting for the first result for this date. An empty result is separate.
  * @property loadFailed A read failed. The user can retry without losing navigation state.
  * @property pending IDs with a completion write in progress, shared by both agenda views.
+ * @property deleting Original row awaiting confirmation. Survives system recreation.
+ * @property notice Latest acknowledgement or retry. Android restores this one inverse only.
  * @property completionFailed A completion write failed. The persisted value remains authoritative.
  * @property selectedId ID of a highlighted card or arc. Cleared on unrelated navigation.
  */
@@ -41,6 +56,8 @@ data class DayUiState(
     val loadFailed: Boolean = false,
     val pending: Set<String> = emptySet(),
     val completionFailed: Boolean = false,
+    val deleting: PlanItem? = null,
+    val notice: DayNotice? = null,
 ) {
     /** Resolves the date against the same wall-time snapshot used for the half-day label. */
     fun displayedDate(now: LocalDateTime): LocalDate = date ?: now.toLocalDate()
@@ -66,12 +83,14 @@ enum class DaySurface {
  * @property saved Android's saved-state registry. Stores primitives for system recreation.
  * The current wall time is always resampled by the visible view and is never saved here.
  * @property repository Shared storage boundary. Only its observed rows populate the UI.
+ * @property appearance Optional persistent preference file, omitted by isolated test fixtures.
  * @param initialToday Local date used before the first visible clock sample, injectable in tests.
  */
 class DayViewModel(
     private val saved: SavedStateHandle,
     private val repository: PlannerRepository,
     initialToday: LocalDate = LocalDate.now(),
+    private val appearance: AppearanceStore? = null,
 ) : ViewModel() {
     /** Follows the same local date as the clock, even when browsing a pinned date. */
     private var today = initialToday
@@ -82,6 +101,8 @@ class DayViewModel(
     /** Mutable state stays private so every change also updates the restoration keys. */
     private val state = MutableStateFlow(
         DayUiState(
+            deleting = saved["deleting"],
+            notice = saved["notice"],
             selectedId = saved["selection"],
             date = saved.get<Long>("date")?.let(LocalDate::ofEpochDay),
             morning = saved["morning"],
@@ -95,6 +116,15 @@ class DayViewModel(
 
     init {
         reload()
+        if (appearance != null && state.value.dark == null) viewModelScope.launch {
+            try {
+                val stored = appearance.read()
+                if (state.value.dark == null && stored != null) publish(state.value.copy(dark = stored))
+            } catch (_: IOException) {
+                // A preference failure must never stop the planner from loading.
+                if (state.value.dark == null) notifyUser(DayNotice("Couldn’t load your theme."))
+            }
+        }
     }
 
     /**
@@ -135,6 +165,8 @@ class DayViewModel(
     private fun publish(next: DayUiState) {
         val changed = (state.value.date ?: today) != (next.date ?: today)
         saved["selection"] = next.selectedId
+        saved["deleting"] = next.deleting
+        saved["notice"] = next.notice
         saved["date"] = next.date?.toEpochDay()
         saved["morning"] = next.morning
         saved["dark"] = next.dark
@@ -146,8 +178,13 @@ class DayViewModel(
     /** Moves between the clock, dashboard and calendar without losing the date being browsed. */
     fun show(surface: DaySurface) = publish(state.value.copy(surface = surface, selectedId = null))
 
-    /** Pins [date] even when it happens to equal today. Only [followNow] opts into rollover. */
-    fun selectDate(date: LocalDate) = publish(state.value.copy(date = date, selectedId = null))
+    /**
+     * Pins [date] even if it is today. Stop swipes at the same calendar bounds as the
+     * direct picker so a selected day can always be opened again in the editor.
+     */
+    fun selectDate(date: LocalDate) {
+        if (date.year in 1..9999) publish(state.value.copy(date = date, selectedId = null))
+    }
 
     /** Rejoins local day and half-day boundaries and returns to the main dial. */
     fun followNow() = publish(state.value.copy(
@@ -157,8 +194,34 @@ class DayViewModel(
     /** Selects the requested period. The hands keep displaying the device time. */
     fun setMorning(morning: Boolean) = publish(state.value.copy(morning = morning, selectedId = null))
 
-    /** Sets the destination appearance without retaining any Compose animation or activity reference. */
-    fun setDark(dark: Boolean) = publish(state.value.copy(dark = dark))
+    /** Starts the reveal immediately, then persists [dark] independently of the Room schedule. */
+    fun setDark(dark: Boolean) {
+        publish(state.value.copy(dark = dark))
+        if (appearance != null) viewModelScope.launch {
+            try {
+                appearance.write(dark)
+            } catch (_: IOException) {
+                notifyUser(DayNotice("Couldn’t save your theme."))
+            }
+        }
+    }
+
+    /**
+     * Receives one editor acknowledgement. Retain an inverse for edits and moves.
+     * New entries already open highlighted and can be removed from their agenda menu.
+     */
+    fun savedPlan(change: PlanChange) {
+        val item = requireNotNull(change.after)
+        reveal(item)
+        val before = change.before
+        val message = when {
+            before == null || before == item -> null
+            before.date != item.date || before.activity != item.activity || before.due != item.due ->
+                DayNotice("Plan rescheduled", change.inverse())
+            else -> DayNotice("Changes saved", change.inverse())
+        }
+        notifyUser(message)
+    }
 
     /**
      * Reveals [item] after the editor has received a successful database acknowledgement.
@@ -196,24 +259,72 @@ class DayViewModel(
         ))
     }
 
-    /**
-     * Requests one completion change for [id]. Ignore duplicate taps while the write is
-     * pending. The SQL operation touches no other fields. On failure the checkbox keeps
-     * its database value and the user can try again. Never publish a stale captured list
-     * after suspension, since the selected date or other items may already have changed.
-     */
+    /** Opens confirmation for an exact snapshot. A later edit makes the delete fail safely. */
+    fun requestDelete(item: PlanItem) {
+        if (item.id !in state.value.pending) publish(state.value.copy(deleting = item))
+    }
+
+    /** Dismisses the prompt. Only a positive [confirmed] commits a conditional deletion. */
+    fun resolveDelete(confirmed: Boolean) {
+        val item = state.value.deleting ?: return
+        publish(state.value.copy(deleting = null))
+        if (confirmed) perform(PlanChange(item, null), "Plan deleted")
+    }
+
+    /** Requests an absolute completion value, shared by both days of an overnight entry. */
     fun toggleDone(id: String) {
-        val old = state.value
-        if (id in old.pending) return
-        val item = old.items.find { it.id == id } ?: return
-        state.value = old.copy(pending = old.pending + id, completionFailed = false)
+        val item = state.value.items.find { it.id == id } ?: return
+        perform(PlanChange(item, item.copy(done = !item.done)), if (item.done) "Plan reopened" else "Plan completed")
+    }
+
+    /** Stores at most one recoverable change. A dismissed operation releases its snapshots. */
+    private fun notifyUser(notice: DayNotice?) = publish(state.value.copy(notice = notice))
+
+    /**
+     * Applies only the currently displayed action. A timeout from a previous acknowledgement
+     * cannot dismiss its replacement. A failed undo leaves the inverse available for retry.
+     */
+    fun resolveNotice(notice: DayNotice, undo: Boolean) {
+        if (notice != state.value.notice) return
+        val operation = notice.undo
+        if (undo && operation != null) perform(operation, null) else notifyUser(null)
+    }
+
+    /**
+     * Serializes taps per identity. Room validates the exact previous row in a transaction.
+     * [message] is null only for undo, which navigates to the restored date and offers no
+     * second inverse. A stale command never overwrites a newer change. Failures leave
+     * database snapshots untouched, and cancelled ViewModels never report success.
+     */
+    private fun perform(operation: PlanChange, message: String?) {
+        val id = operation.id
+        if (id in state.value.pending) return
+        val completion = operation.before != null && operation.after != null &&
+            operation.before.done != operation.after.done
+        state.value = state.value.copy(pending = state.value.pending + id, completionFailed = false)
         viewModelScope.launch {
             try {
-                repository.setDone(id, !item.done)
+                repository.commit(operation)
+                if (operation.after == null && state.value.selectedId == id) {
+                    publish(state.value.copy(selectedId = null))
+                }
+                if (message == null) {
+                    val restored = operation.after
+                    if (restored != null && !completion) reveal(restored)
+                    notifyUser(null)
+                } else {
+                    notifyUser(DayNotice(message, operation.inverse()))
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (_: PlanConflict) {
+                notifyUser(DayNotice("This plan changed. Review it and try again."))
             } catch (_: Exception) {
-                state.value = state.value.copy(completionFailed = true)
+                when {
+                    message == null -> notifyUser(DayNotice("Couldn’t undo. Try again.", operation))
+                    completion -> state.value = state.value.copy(completionFailed = true)
+                    else -> notifyUser(DayNotice("Couldn’t delete. Your plan is still here."))
+                }
             } finally {
                 state.value = state.value.copy(pending = state.value.pending - id)
             }

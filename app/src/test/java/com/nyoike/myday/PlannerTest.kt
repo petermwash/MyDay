@@ -121,7 +121,7 @@ class PlannerTest {
         repeat(2) {
             editor.save {
                 assertNotNull(editor.uiState.value)
-                owner.reveal(it)
+                owner.savedPlan(it)
                 saves++
             }
         }
@@ -134,7 +134,7 @@ class PlannerTest {
         assertTrue(owner.uiState.value.items.arcs(day, false).single().item.done)
         editor.open(day.plusDays(1), true, owner.uiState.value.items.single())
         editor.change { it.copy(start = LocalTime.of(22, 0)) }
-        editor.save(owner::reveal)
+        editor.save(owner::savedPlan)
         val state = owner.uiState.value
         assertEquals(item.id, state.items.single().id)
         assertEquals(300f, state.items.arcs(day, false).single().startDegrees)

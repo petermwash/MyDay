@@ -38,6 +38,7 @@ import java.time.format.DateTimeFormatter
  * @param select Expands an item or clears the existing selection.
  * @param edit Opens the original record, even from the continuation of a night activity.
  * @param toggle Changes completion across all projections.
+ * @param actions Duplicate, reschedule and delete intents for the original row.
  * @param modifier Parent constraints, including the split layout or slide animation.
  */
 @Composable
@@ -50,10 +51,12 @@ internal fun AgendaPanel(
     edit: (PlanItem) -> Unit,
     toggle: (String) -> Unit,
     modifier: Modifier = Modifier,
+    actions: PlanActions = PlanActions(),
 ) {
     val agenda = remember(state.items, date) { state.items.agenda(date) }
     val format = timeFormat()
     val colors = MaterialTheme.colorScheme
+    val stacked = androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.3f
     val scroll = rememberScrollState()
     val active = agenda.find { it.id == state.selectedId }
     LaunchedEffect(active?.id) { if (active != null) scroll.scrollTo(0) }
@@ -105,9 +108,11 @@ internal fun AgendaPanel(
                                         color = colors.onSurfaceVariant)
                                 }
                             }
-                            TextButton(onClick = { edit(item) },
-                                modifier = Modifier.semantics { contentDescription = "Edit ${item.title}" }) {
-                                Text("Edit")
+                            if (!stacked) AgendaCommands(item, item.id !in state.pending, edit, actions)
+                        }
+                        if (stacked) {
+                            Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+                                AgendaCommands(item, item.id !in state.pending, edit, actions)
                             }
                         }
                         if (chosen) {
@@ -122,6 +127,26 @@ internal fun AgendaPanel(
 }
 
 /**
+ * Keeps both controls available at all font scales. The parent moves them below the
+ * title at larger sizes so a 320 dp phone can still show whole words.
+ *
+ * @param item The actual plan, never the clipped overnight projection.
+ * @param enabled False while an operation on this ID awaits a commit.
+ * @param edit Starts a complete edit with the same identity.
+ * @param actions Additional commands exposed by the adjacent menu.
+ */
+@Composable
+private fun AgendaCommands(item: PlanItem, enabled: Boolean, edit: (PlanItem) -> Unit, actions: PlanActions) {
+    TextButton(
+        onClick = { edit(item) }, enabled = enabled, contentPadding = PaddingValues(6.dp),
+        modifier = Modifier.semantics { contentDescription = "Edit ${item.title}" },
+    ) {
+        Text("Edit")
+    }
+    PlanMenu(item, enabled, actions)
+}
+
+/**
  * Provides the text equivalent of an arc including overnight direction. Untimed tasks say
  * “Anytime”, timed tasks give their deadline, and a continuation names the previous day.
  *
@@ -129,11 +154,14 @@ internal fun AgendaPanel(
  * @param day Currently viewed day.
  * @param format Device-selected 12 or 24 hour format.
  */
-private fun PlanItem.timeCaption(day: LocalDate, format: DateTimeFormatter): String {
-    val slot = activity ?: return due?.let { "Due ${it.format(format)}" } ?: "Anytime"
+internal fun PlanItem.timeCaption(day: LocalDate, format: DateTimeFormatter): String {
+    val zone = zoneId?.takeUnless { it == java.time.ZoneId.systemDefault().id }?.let { " · $it" }.orEmpty()
+    val startLabel = startOffset?.let { " UTC${java.time.ZoneOffset.ofTotalSeconds(it)}" }.orEmpty()
+    val endLabel = endOffset?.let { " UTC${java.time.ZoneOffset.ofTotalSeconds(it)}" }.orEmpty()
+    val slot = activity ?: return due?.let { "Due ${it.format(format)}$startLabel$zone" } ?: "Anytime"
     val prefix = if (day > date) "Yesterday " else ""
     val suffix = if (slot.nextDay && day == date) " +1 day" else ""
-    return "${slot.track.name} · $prefix${slot.start.format(format)} – ${slot.end.format(format)}$suffix"
+    return "${slot.track.name} · $prefix${slot.start.format(format)}$startLabel – ${slot.end.format(format)}$endLabel$suffix$zone"
 }
 
 /** Shared Add button with an accessible name on the calendar and clock, even on empty days. */

@@ -13,6 +13,7 @@ import androidx.room.Transaction
 import androidx.room.Upsert
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.nyoike.myday.day.model.PlanConflict
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -30,6 +31,8 @@ import kotlinx.coroutines.flow.Flow
  * @property track Stable category code independent of enum order. Null for tasks.
  * @property dueMinute Optional task deadline, never a duration or an activity boundary.
  * @property done One completion flag shared by every projection of this ID.
+ * @property startOffset UTC offset seconds chosen for a repeated start or deadline, otherwise null.
+ * @property endOffset UTC offset seconds chosen separately for a repeated end, otherwise null.
  * @property zoneId Original zone of timed entries, null for anytime tasks and unknown legacy zones.
  */
 @Entity(tableName = "plans", indices = [Index(value = ["day", "startMinute"])])
@@ -45,6 +48,8 @@ internal data class PlanRow(
     val dueMinute: Int?,
     val done: Boolean,
     val zoneId: String?,
+    val startOffset: Int?,
+    val endOffset: Int?,
 )
 
 /**
@@ -75,33 +80,30 @@ internal interface PlanDao {
     @Upsert
     suspend fun upsert(row: PlanRow)
 
-    /**
-     * Commits the editor's fields in [row] without undoing completion made since it opened.
-     * The read and write share one SQLite transaction. Replaying a command after a lost
-     * acknowledgement cannot add another row or reset a newer check mark.
-     */
-    @Transaction
-    suspend fun save(row: PlanRow) {
-        val current = find(row.id)
-        upsert(if (current == null) row else row.copy(
-            done = current.done,
-            zoneId = if (row.zoneId == null) null else current.zoneId ?: row.zoneId,
-        ))
-    }
+    /** Removes one row by [id] only after its full expected value has been checked. */
+    @Query("DELETE FROM plans WHERE id = :id")
+    suspend fun remove(id: String): Int
 
     /**
-     * Sets an explicit target instead of inverting a potentially stale read. The caller
-     * treats zero affected rows as a missing record and leaves the observed UI intact.
+     * Compares [before] with the current row under a write transaction, then applies
+     * [after]. A null target deletes and a null original inserts. Replaying a committed
+     * operation is harmless. A different current value signals a stale editor or undo.
      */
-    @Query("UPDATE plans SET done = :done WHERE id = :id")
-    suspend fun setDone(id: String, done: Boolean): Int
+    @Transaction
+    suspend fun commit(before: PlanRow?, after: PlanRow?) {
+        val id = (before ?: requireNotNull(after)).id
+        val current = find(id)
+        if (current == after) return
+        if (current != before) throw PlanConflict()
+        if (after == null) check(remove(id) == 1) else upsert(after)
+    }
 }
 
 /**
  * Private on-device planner store. Export each version before changing its shape and add
  * a populated upgrade test. An unsupported schema must fail visibly without deleting data.
  */
-@Database(entities = [PlanRow::class], version = 2, exportSchema = true)
+@Database(entities = [PlanRow::class], version = 3, exportSchema = true)
 internal abstract class PlannerDatabase : RoomDatabase() {
     /** Returns Room's generated implementation bound to this connection pool. */
     abstract fun plans(): PlanDao
@@ -122,12 +124,24 @@ internal abstract class PlannerDatabase : RoomDatabase() {
         }
 
         /**
+         * Adds nullable occurrence selections. Existing rows never had an explicit
+         * choice, so the migration preserves that uncertainty without shifting times.
+         */
+        val migration2To3 = object : Migration(2, 3) {
+            /** Adds both fields in place, retaining the date index and every stable identity. */
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE plans ADD COLUMN startOffset INTEGER")
+                db.execSQL("ALTER TABLE plans ADD COLUMN endOffset INTEGER")
+            }
+        }
+
+        /**
          * Creates a lazy database using the process [context]. Only tests override [name]
          * so their files can be reopened independently of the user's real planner.
          */
         fun open(context: Context, name: String = "planner.db"): PlannerDatabase =
             Room.databaseBuilder(context.applicationContext, PlannerDatabase::class.java, name)
-                .addMigrations(migration1To2)
+                .addMigrations(migration1To2, migration2To3)
                 .build()
     }
 }

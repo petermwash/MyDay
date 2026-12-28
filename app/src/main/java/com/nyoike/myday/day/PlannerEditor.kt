@@ -35,6 +35,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.nyoike.myday.day.model.*
 import com.nyoike.myday.ui.theme.Ink
 import java.time.format.DateTimeFormatter
+import java.time.LocalDate
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -177,8 +178,12 @@ internal fun EditorSheet(
     val focus = LocalFocusManager.current
     var pickingDate by remember { mutableStateOf(false) }
     val scroll = rememberScrollState()
+    val moving = session.mode == EditorMode.Reschedule
     val invalidTitle = session.attempted && draft.title.isBlank()
-    LaunchedEffect(invalidTitle) { if (invalidTitle) scroll.scrollTo(0) }
+    LaunchedEffect(session.attempted, invalidTitle, draft.timeError()) {
+        if (invalidTitle) scroll.scrollTo(0)
+        else if (session.attempted && draft.timeError() != null) scroll.scrollTo(scroll.maxValue)
+    }
     val overlaps = remember(items, draft) {
         val item = draft.itemOrNull()
         item != null && items?.any { item.overlaps(it) } == true
@@ -198,41 +203,58 @@ internal fun EditorSheet(
             ) {
                 Column(Modifier.stage(groups[0]), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (session.editing) "Edit plan" else "New plan",
+                        val heading = when (session.mode) {
+                            EditorMode.Edit -> "Edit plan"
+                            EditorMode.Create -> "New plan"
+                            EditorMode.Reschedule -> "Reschedule"
+                            EditorMode.Duplicate -> "Duplicate plan"
+                        }
+                        Text(heading,
                             Modifier.weight(1f), fontWeight = FontWeight.Black, fontSize = 24.sp)
                         TextButton(onClick = close, enabled = !session.saving) { Text("Cancel") }
                     }
-                    Row(Modifier.fillMaxWidth().clip(CircleShape).background(palette.background).padding(4.dp)) {
-                        listOf(true, false).forEach { timed ->
-                            val active = timed == draft.timed
-                            val fill by animateColorAsState(
-                                if (active) palette.surface else Color.Transparent, label = "Item type",
-                            )
-                            Box(
-                                Modifier.weight(1f).clip(CircleShape).background(fill)
-                                    .selectable(active, role = Role.RadioButton) {
-                                        change { it.copy(timed = timed) }
-                                    }.heightIn(min = 48.dp).padding(horizontal = 4.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(if (timed) "Activity" else "Task",
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal)
+                    if (moving) {
+                        Text(draft.title, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                        val original = requireNotNull(session.original)
+                        val originalDay = original.date.format(DateTimeFormatter.ofPattern("EEE, d MMM yyyy"))
+                        Text("From $originalDay\n${original.timeCaption(original.date, timeFormat())}",
+                            color = palette.onSurfaceVariant)
+                    } else {
+                        Row(Modifier.fillMaxWidth().clip(CircleShape).background(palette.background).padding(4.dp)) {
+                            listOf(true, false).forEach { timed ->
+                                val active = timed == draft.timed
+                                val fill by animateColorAsState(
+                                    if (active) palette.surface else Color.Transparent, label = "Item type",
+                                )
+                                Box(
+                                    Modifier.weight(1f).clip(CircleShape).background(fill)
+                                        .selectable(active, role = Role.RadioButton) {
+                                            change { it.copy(timed = timed) }
+                                        }.heightIn(min = 48.dp).padding(horizontal = 4.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(if (timed) "Activity" else "Task",
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal)
+                                }
                             }
                         }
+                        OutlinedTextField(
+                            value = draft.title, onValueChange = { v -> change { it.copy(title = v) } },
+                            label = { Text("Title") }, minLines = 1, maxLines = 3, isError = invalidTitle,
+                            shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth().testTag("title"),
+                        )
+                        if (invalidTitle) Text("Enter a title.", color = palette.error)
+                        OutlinedTextField(
+                            value = draft.notes, onValueChange = { v -> change { it.copy(notes = v) } },
+                            label = { Text("Notes (optional)") }, maxLines = 4,
+                            shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth().testTag("notes"),
+                        )
                     }
-                    OutlinedTextField(
-                        value = draft.title, onValueChange = { v -> change { it.copy(title = v) } },
-                        label = { Text("Title") }, minLines = 1, maxLines = 3, isError = invalidTitle,
-                        shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth().testTag("title"),
-                    )
-                    if (invalidTitle) Text("Enter a title.", color = palette.error)
-                    OutlinedTextField(
-                        value = draft.notes, onValueChange = { v -> change { it.copy(notes = v) } },
-                        label = { Text("Notes (optional)") }, maxLines = 4,
-                        shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth().testTag("notes"),
-                    )
                 }
                 Column(Modifier.stage(groups[1]), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (moving || session.mode == EditorMode.Duplicate) {
+                        QuickDates(draft.date, session.initial.date) { date -> change { it.copy(date = date) } }
+                    }
                     OutlinedButton(
                         onClick = { focus.clearFocus(); pickingDate = true },
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.onSurface),
@@ -240,32 +262,39 @@ internal fun EditorSheet(
                     ) {
                         Text(draft.date.format(DateTimeFormatter.ofPattern("EEE, d MMMM yyyy")))
                     }
-                    if (draft.timed) CategoryPills(draft.track, dark) { track -> change { it.copy(track = track) } }
+                    if (draft.timed && !moving) CategoryPills(draft.track, dark) { track -> change { it.copy(track = track) } }
                 }
                 Column(Modifier.stage(groups[2]).animateContentSize()) {
                     TimeControls(draft, accent, change)
-                    draft.timeError()?.let { Text(it, color = palette.error) }
+                    draft.timeError()?.let {
+                        Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = palette.error)
+                    }
                     if (draft.timed && items == null) Text("Couldn’t check for overlaps.", color = palette.error)
                     if (overlaps) Text("Overlaps another activity. Both can be saved.", color = palette.onSurface)
                 }
             }
             Column(Modifier.stage(groups[3]), horizontalAlignment = Alignment.CenterHorizontally) {
                 androidx.compose.animation.AnimatedVisibility(session.saveFailed) {
-                    Text("Couldn’t save on this device. Your changes are still here.",
+                    Text(if (session.conflict) "The original changed. Save your draft as a separate plan."
+                        else "Couldn’t save on this device. Your changes are still here.",
                         Modifier.padding(top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
                         style = MaterialTheme.typography.bodyMedium, color = palette.error)
                 }
                 Spacer(Modifier.height(14.dp))
                 Button(
-                    onClick = { focus.clearFocus(); save() }, enabled = !session.saving,
+                    onClick = { focus.clearFocus(); save() },
+                    enabled = !session.saving && (!moving || draft != session.initial),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("save"),
                     shape = RoundedCornerShape(20.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = foreground),
                 ) {
                     val label = when {
                         session.saving -> "Saving…"
+                        session.conflict -> "Save as new plan"
                         session.saveFailed -> "Retry save"
-                        session.editing -> "Save changes"
+                        moving -> "Reschedule plan"
+                        session.mode == EditorMode.Duplicate -> "Add copy"
+                        session.mode == EditorMode.Edit -> "Save changes"
                         draft.timed -> "Add activity"
                         else -> "Add task"
                     }
@@ -319,6 +348,32 @@ private fun CategoryPills(selected: Track, dark: Boolean, choose: (Track) -> Uni
                     Text(track.name, color = track.foreground(), fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 } else Box(Modifier.size(12.dp).background(dot, CircleShape))
             }
+        }
+    }
+}
+
+/**
+ * Offers explicit local dates for a move or a copy. A week is relative to the original
+ * start, even after the user tries several options. The full picker remains available.
+ *
+ * @param selected Current draft date, used to mark the active chip.
+ * @param original Starting day of the source record.
+ * @param choose Updates the draft only. Confirmation still goes through the normal save.
+ */
+@Composable
+private fun QuickDates(selected: LocalDate, original: LocalDate, choose: (LocalDate) -> Unit) {
+    val today = LocalDate.now()
+    val options = listOf("Today" to today, "Tomorrow" to today.plusDays(1), "+7 days" to original.plusWeeks(1))
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        options.filter { it.second.year in 1..9999 }.distinctBy { it.second }.forEach { (caption, date) ->
+            FilterChip(
+                selected = selected == date, onClick = { choose(date) },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                ),
+                label = { Text(caption) }, modifier = Modifier.heightIn(min = 48.dp),
+            )
         }
     }
 }

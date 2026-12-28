@@ -10,29 +10,30 @@ The first install opens an empty planner. After a successful save, reopen My Day
 | --- | --- |
 | [MyDayApplication](../app/src/main/java/com/nyoike/myday/MyDayApplication.kt) | Creates one lazy Room repository per process. It retains the application context only. |
 | [MainActivity](../app/src/main/java/com/nyoike/myday/MainActivity.kt) | Injects that repository and separate saved-state handles into the two Activity-scoped ViewModels. Lifecycle-aware collection feeds the existing Compose surfaces. |
-| [DayViewModel](../app/src/main/java/com/nyoike/myday/day/DayViewModel.kt) | Observes one date. A changed date cancels the previous observation. A read error offers retry and stays distinct from an empty day. Completion changes disable only the pending checkbox. |
+| [DayViewModel](../app/src/main/java/com/nyoike/myday/day/DayViewModel.kt) | Observes one date. A changed date cancels the previous observation. A read error offers retry and stays distinct from an empty day. A pending change disables the affected row’s edit, action and completion controls. |
 | [PlannerEditorViewModel](../app/src/main/java/com/nyoike/myday/day/PlannerEditorViewModel.kt) | Owns the recoverable draft, overlap window and write. It rejects duplicate submissions, keeps failed drafts editable and closes after acknowledgement. |
 | [PlannerRepository](../app/src/main/java/com/nyoike/myday/day/model/PlannerRepository.kt) and [Room adapter](../app/src/main/java/com/nyoike/myday/day/data/RoomPlannerRepository.kt) | Expose immutable domain records and suspending commands. Map stable track codes, epoch days and minute offsets without converting through UTC. |
 | [PlannerDatabase and PlanDao](../app/src/main/java/com/nyoike/myday/day/data/PlannerDatabase.kt) | Own SQL, migration and write transactions. Room invalidates active queries after commits. |
 
-The saved-state registry contains small navigation fields and an unfinished form. It never holds the schedule. Closing a process mid-write can interrupt acknowledgement. A restored form is unlocked and retries with the same ID. An activity rotation retains the running ViewModel. Fresh launches default to the current date and system appearance.
+The saved-state registry contains navigation fields, the unfinished form, a pending confirmation and at most one inverse change. It never holds the schedule. Closing a process mid-write can interrupt acknowledgement. A restored form is unlocked and retries with the same ID. An activity rotation retains the running ViewModel. Fresh launches open the current day. [AppearanceStore](../app/src/main/java/com/nyoike/myday/day/data/AppearanceStore.kt) restores the explicit light or dark preference from DataStore. Until the first manual toggle, the system appearance applies.
 
 ## Records and queries
 
-Each plan has a UUID, start date, title, notes and completion flag. A task may have a due minute. Activities have inclusive start and exclusive end minutes, a next-day flag and a track. Timed records keep the original time-zone ID. The displayed local date and times stay as entered across device zone changes. Resolving skipped or repeated local times is a separate Day requirement.
+Each plan has a UUID, start date, title, notes and completion flag. A task may have a due minute. Activities have inclusive start and exclusive end minutes, a next-day flag and a track. Timed records keep the original time-zone ID. The displayed local date and times stay as entered across device zone changes. The editor rejects skipped minutes and records an explicit offset for each repeated minute. See [local time handling](day.md#local-time-and-travel).
 
-The compound index on `day, startMinute` supports tasks and timed activity ranges. The query reads from the day before the requested window through its last day. Only overnight rows ending after midnight carry into the first date. Durations are bounded to 24 hours, so nothing earlier can overlap. The editor also watches the following day for overnight conflicts. Typing a title, flipping AM/PM or moving the seconds hand does not open a new query.
+The compound index on `day, startMinute` supports tasks and timed activity ranges. The query reads from the day before the requested window through its last day. Only overnight rows ending after midnight carry into the first date. Durations are bounded to 24 hours, so nothing earlier can overlap. The editor watches three days on either side of the draft day. This covers overnight intervals and comparisons with distant time zones without scanning the whole planner. Typing a title, flipping AM/PM or moving the seconds hand does not open a new query.
 
-For example, a 23:30–00:30 activity appears twice with one ID. Changing completion on either side updates the same column. The editor reads the current row and upserts in one transaction, preserving a check mark changed after editing began. Two identical names or intervals remain distinct if the IDs differ. A same-ID retry cannot insert another record.
+For example, a 23:30–00:30 activity appears twice with one ID. Changing completion on either side updates the same column. Every [PlanChange](../app/src/main/java/com/nyoike/myday/day/model/PlannerRepository.kt) carries the expected and desired rows. Room compares the entire current row to the expected value before deleting or upserting within one transaction. If the desired row already exists the replay is harmless. A stale edit offers to save a separate copy. An outdated undo cannot replace a later change. Two identical names or intervals remain distinct if the IDs differ. A same-ID retry cannot insert another record.
 
 ## Schema history and privacy
 
 | Version | Purpose |
 | --- | --- |
 | [1](../app/schemas/com.nyoike.myday.day.data.PlannerDatabase/1.json) | Initial Room schema created during Phase 2 as the baseline for a populated upgrade test. Phase 1 shipped no database. |
-| [2](../app/schemas/com.nyoike.myday.day.data.PlannerDatabase/2.json) | Current schema adds the date and start-minute index plus nullable `zoneId`. The migration preserves local minutes, identifiers and notes. An unknown original zone stays null during upgrade. |
+| [2](../app/schemas/com.nyoike.myday.day.data.PlannerDatabase/2.json) | Phase 2 added the date and start-minute index plus nullable `zoneId`. The migration preserves local minutes, identifiers and notes. An unknown original zone stays null during upgrade. |
+| [3](../app/schemas/com.nyoike.myday.day.data.PlannerDatabase/3.json) | Phase 3 adds nullable `startOffset` and `endOffset` in seconds east of UTC. A task deadline uses the start field. Existing rows retain all original fields and have no invented occurrence. |
 
-Keep both JSON exports in Git. For the next change, increment the Room version, register a preserving migration on the production builder, export the new schema and exercise the path with populated older files. There is no destructive fallback. The [Room migration guide](https://developer.android.com/training/data-storage/room/migrating-db-versions) describes the schema export and validation workflow.
+Keep all schema exports in Git. For the next change, increment the Room version, register a preserving migration on the production builder, export the new schema and exercise the path with populated older files. There is no destructive fallback. The [Room migration guide](https://developer.android.com/training/data-storage/room/migrating-db-versions) describes the schema export and validation workflow.
 
 The [manifest](../app/src/main/AndroidManifest.xml) disables backup. The [legacy rules](../app/src/main/res/xml/backup_rules.xml) and [cloud and device-transfer rules](../app/src/main/res/xml/data_extraction_rules.xml) explicitly exclude the database directory, including journals. Error messages avoid exposing titles, notes and raw database errors.
 
@@ -44,6 +45,8 @@ The [manifest](../app/src/main/AndroidManifest.xml) disables backup. The [legacy
 - [Test application](../app/src/androidTest/java/com/nyoike/myday/PlannerTestApplication.kt) supplies a new, randomly named file for each interaction test. All fixtures stay outside production code.
 
 Run the [build and test commands](../README.md#build-on-a-development-machine) to regenerate the local verification reports.
+
+See the [Phase 3 results](day.md#phase-3-results) for current verification.
 
 ### Phase 2 results
 

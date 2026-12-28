@@ -2,7 +2,9 @@ package com.nyoike.myday
 
 import android.graphics.Bitmap
 import androidx.compose.animation.core.Animatable
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.activity.ComponentActivity
@@ -186,7 +188,7 @@ class DayRenderingTest {
         screen.onNodeWithText("PM").assertIsDisplayed()
         screen.onNodeWithContentDescription("Rest, Walk", substring = true, useUnmergedTree = true).assertDoesNotExist()
         screen.onNodeWithContentDescription("Collaboration, Review", useUnmergedTree = true).assertExists()
-        screen.onNodeWithText("10:09", substring = true).assertIsDisplayed()
+        screen.onNodeWithContentDescription("Day details, 10:09", substring = true).assertIsDisplayed()
     }
 
     /** On a tablet, the inset clock and the selected row must occupy separate horizontal regions. */
@@ -205,5 +207,68 @@ class DayRenderingTest {
         val title = screen.onNodeWithText("Design").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertTrue(clock.right < title.left)
         capture("wide-details")
+    }
+
+    /** The compact schedule editor keeps source identity visible and disables a no-op move. */
+    @Test
+    fun focusedMoveOffersDatesAndIndependentTimes() {
+        val source = entries[1]
+        val state = mutableStateOf(EditorState(source.toDraft(), mode = EditorMode.Reschedule, original = source))
+        screen.setContent {
+            MyDayTheme(false) {
+                EditorSheet(state.value, emptyList(), false, remember { List(4) { Animatable(1f) } },
+                    { transform -> state.value = state.value.copy(draft = transform(state.value.draft)) },
+                    {}, {}, Modifier.fillMaxWidth())
+            }
+        }
+        screen.onNodeWithTag("save").assertIsNotEnabled()
+        screen.onNodeWithText("+7 days").performClick()
+        screen.onNodeWithTag("save").assertIsEnabled()
+        screen.onNodeWithTag("Start").assertExists()
+        screen.onNodeWithTag("End").assertExists()
+        screen.onNodeWithTag("title").assertDoesNotExist()
+        capture("reschedule-light")
+    }
+
+    /** The dark editor offers both occurrences for a deadline and resolves the warning on selection. */
+    @Test
+    fun repeatedDeadlineShowsAccessibleChoices() {
+        val input = entries.last().toDraft().copy(
+            date = java.time.LocalDate.of(2026, 11, 1), start = LocalTime.of(1, 20),
+            hasDue = true, zoneId = "America/New_York",
+        )
+        val draft = mutableStateOf(input)
+        screen.setContent {
+            MyDayTheme(true) {
+                EditorSheet(EditorState(input, draft.value), emptyList(), true,
+                    remember { List(4) { Animatable(1f) } },
+                    { transform -> draft.value = transform(draft.value) }, {}, {}, Modifier.fillMaxWidth())
+            }
+        }
+        screen.onNodeWithText("Choose which", substring = true).assertExists()
+        screen.onNodeWithText("Due · second · UTC-05:00").performScrollTo().performClick()
+        screen.onNodeWithText("Choose which", substring = true).assertDoesNotExist()
+        screen.onNodeWithText("Due · second · UTC-05:00").assertIsSelected()
+        capture("repeated-time-dark")
+    }
+
+    /** Enlarged text and a long title must leave Undo and the card's menu reachable together. */
+    @Test
+    @Config(qualifiers = "w320dp-h740dp-normal-mdpi", fontScale = 2f)
+    fun agendaActionsRemainReachableAtDoubleTextSize() {
+        val item = entries.last()
+        val notice = DayNotice("Plan completed", PlanChange(item.copy(done = true), item))
+        screen.setContent {
+            MyDayTheme(true) {
+                Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                    AgendaPanel(DayUiState(items = listOf(item.copy(done = true))), item.date,
+                        "Day’s flow", true, { _, _ -> }, {}, {}, Modifier.weight(1f).fillMaxWidth())
+                    DayNoticeBar(notice, false) { _, _ -> }
+                }
+            }
+        }
+        screen.onNodeWithContentDescription("More actions for ${item.title}").performScrollTo().assertIsDisplayed()
+        screen.onNodeWithText("Undo").assertIsDisplayed()
+        capture("undo-large-text")
     }
 }
