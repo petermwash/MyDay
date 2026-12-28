@@ -62,7 +62,27 @@ fun PlannerEditor(
     discard: (Boolean) -> Unit,
     save: () -> Unit,
 ) {
-    var retained by remember { mutableStateOf<EditorState?>(null) }
+    AnimatedEditor(session, close, { it.confirmDiscard }, discard) { visible, groups, modifier ->
+        EditorSheet(visible, items, dark, groups, change, close, save, modifier)
+    }
+}
+
+/**
+ * Shared modal motion for plans and habits. Retain the last non-null [session] during
+ * the reverse stagger, blocking input to the outgoing sheet. A reopened sheet resumes
+ * from its current spring positions. Disabled system motion snaps all groups together.
+ *
+ * @param close Requests dismissal through the owning ViewModel, including backdrop taps.
+ * @param confirming Whether the visible session requires a discard decision.
+ * @param discard Resolves the decision without starting another save.
+ * @param content Receives the visible fields, four staggered groups and translated sheet bounds.
+ */
+@Composable
+internal fun <T : Any> AnimatedEditor(
+    session: T?, close: () -> Unit, confirming: (T) -> Boolean, discard: (Boolean) -> Unit,
+    content: @Composable (T, List<Animatable<Float, AnimationVector1D>>, Modifier) -> Unit,
+) {
+    var retained by remember { mutableStateOf<T?>(null) }
     val visible = session ?: retained ?: return
     SideEffect { if (session != null) retained = session }
     val open = session != null
@@ -110,8 +130,8 @@ fun PlannerEditor(
             Box(Modifier.matchParentSize().pointerInput(open) {
                 detectTapGestures { if (open) close() }
             })
-            EditorSheet(
-                visible, items, dark, groups, change, close, save,
+            content(
+                visible, groups,
                 Modifier.widthIn(max = 560.dp).fillMaxWidth()
                     .graphicsLayer {
                         translationY = size.height * (1f - container.value)
@@ -119,7 +139,7 @@ fun PlannerEditor(
                     }.blockWhen(!open),
             )
         }
-        if (visible.confirmDiscard && open) {
+        if (confirming(visible) && open) {
             AlertDialog(
                 onDismissRequest = { discard(false) },
                 title = { Text("Discard changes?") },
@@ -138,7 +158,7 @@ fun PlannerEditor(
  * @receiver The parent layout's group modifier.
  * @param progress Independently cancellable spring owned by the dialog.
  */
-private fun Modifier.stage(progress: Animatable<Float, AnimationVector1D>): Modifier =
+internal fun Modifier.stage(progress: Animatable<Float, AnimationVector1D>): Modifier =
     blockWhen(progress.value <= 0f).graphicsLayer {
         translationY = 20.dp.toPx() * (1f - progress.value)
         alpha = progress.value.coerceIn(0f, 1f)

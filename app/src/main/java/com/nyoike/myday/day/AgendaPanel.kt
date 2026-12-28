@@ -39,6 +39,7 @@ import java.time.format.DateTimeFormatter
  * @param edit Opens the original record, even from the continuation of a night activity.
  * @param toggle Changes completion across all projections.
  * @param actions Duplicate, reschedule and delete intents for the original row.
+ * @param dailyHabits Shared due cards below the agenda, keyed to this panel’s own date.
  * @param modifier Parent constraints, including the split layout or slide animation.
  */
 @Composable
@@ -52,6 +53,7 @@ internal fun AgendaPanel(
     toggle: (String) -> Unit,
     modifier: Modifier = Modifier,
     actions: PlanActions = PlanActions(),
+    dailyHabits: @Composable (LocalDate) -> Unit = {},
 ) {
     val agenda = remember(state.items, date) { state.items.agenda(date) }
     val format = timeFormat()
@@ -123,6 +125,7 @@ internal fun AgendaPanel(
                 }
             }
         }
+        dailyHabits(date)
     }
 }
 

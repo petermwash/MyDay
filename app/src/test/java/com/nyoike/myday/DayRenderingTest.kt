@@ -13,6 +13,8 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import com.nyoike.myday.day.*
 import com.nyoike.myday.day.model.*
+import com.nyoike.myday.habits.*
+import com.nyoike.myday.habits.model.*
 import com.nyoike.myday.ui.theme.MyDayTheme
 import java.io.File
 import java.time.LocalDateTime
@@ -270,5 +272,89 @@ class DayRenderingTest {
         screen.onNodeWithContentDescription("More actions for ${item.title}").performScrollTo().assertIsDisplayed()
         screen.onNodeWithText("Undo").assertIsDisplayed()
         capture("undo-large-text")
+    }
+
+    /** Inert commands let deterministic snapshots exercise production views without application data. */
+    private val habitActions = HabitActions({ _, _ -> }, { _, _ -> }, { _, _ -> }, {})
+
+    /** Renders the shared check-in card on the list, its history, the dial and the calendar. */
+    @Test
+    fun habitDestinationsShareProgress() {
+        val today = now.toLocalDate()
+        val rule = HabitRule(today.minusDays(18), "Morning walk", target = 20, unit = "minutes")
+        val walk = Habit("walk", listOf(rule), (0L..18L).filter { it != 9L }.associate {
+            today.minusDays(it) to when (it) {
+                0L -> CheckIn(12)
+                12L -> CheckIn(5)
+                15L -> CheckIn(null, excused = true)
+                else -> CheckIn(20)
+            }
+        })
+        val limit = Habit("soda", listOf(rule.copy(name = "Sugary drinks", goal = Goal.Break,
+            target = 0, unit = "cups")), mapOf(today to CheckIn(0, true)))
+        val habits = listOf(walk, limit)
+        val state = mutableStateOf(HabitsState(today, habits, habits.associate { it.id to it.streaks(today) },
+            open = true))
+        val dark = mutableStateOf(false)
+        val time = mutableStateOf(now)
+        val surface = mutableStateOf(DaySurface.Clock)
+        screen.setContent {
+            MyDayTheme(dark.value) {
+                val snapshot = state.value
+                if (snapshot.open) {
+                    HabitsScreen(snapshot, today, dark.value, habitActions, {}, {}, { dark.value = it })
+                } else {
+                    DayScreen(DayUiState(surface = surface.value), dark.value, time, { surface.value = it },
+                        {}, {}, {}, {}, { _, _, _ -> }, { _, _ -> }, {},
+                        habitShortcut = { HabitShortcut(snapshot, today, dark.value) {} },
+                        dailyHabits = { DailyHabits(snapshot, it, dark.value, habitActions) })
+                }
+            }
+        }
+        screen.onNodeWithText("1 of 2 goals met").assertIsDisplayed()
+        capture("habits-light")
+        screen.onNodeWithContentDescription("Use dark theme").performClick()
+        capture("habits-dark")
+        screen.runOnIdle { state.value = state.value.copy(detail = walk.id) }
+        screen.onNodeWithText("Current  8").assertIsDisplayed()
+        capture("habit-history")
+        screen.runOnIdle { state.value = state.value.copy(open = false) }
+        screen.onNodeWithText("Habits").assertIsDisplayed()
+        capture("habit-dial")
+        screen.onNodeWithText("Calendar ↑").performClick()
+        screen.onNodeWithText("Morning walk").assertIsDisplayed()
+        capture("habit-day")
+    }
+
+    /** The zero limit, optional unit and weekday controls share the plan editor's four stages. */
+    @Test
+    fun habitSheetShowsTargetAndDates() {
+        val draft = HabitDraft("h", now.toLocalDate(), "Sugary drinks", Goal.Break, "0", "cups")
+        screen.setContent {
+            MyDayTheme(false) {
+                HabitSheet(HabitEditorState(draft), remember { List(4) { Animatable(1f) } }, {}, {}, {},
+                    Modifier.fillMaxWidth())
+            }
+        }
+        screen.onNodeWithTag("save-habit").assertIsDisplayed()
+        screen.onNodeWithTag("habit-target").assertTextContains("0")
+        capture("habit-editor")
+    }
+
+    /** A doubled font on a narrow device must keep the separate limit and occurrence actions reachable. */
+    @Test
+    @Config(qualifiers = "w320dp-h740dp-normal-mdpi", fontScale = 2f)
+    fun breakControlsWrapAtLargeText() {
+        val date = now.toLocalDate()
+        val habit = Habit("limit", listOf(HabitRule(date, "Sugary drinks", Goal.Break, 0)), emptyMap())
+        screen.setContent {
+            MyDayTheme(true) {
+                HabitsScreen(HabitsState(date, listOf(habit), open = true), date, true, habitActions, {}, {}, {})
+            }
+        }
+        screen.onNodeWithContentDescription("Stayed within limit for Sugary drinks").performScrollTo().assertIsDisplayed()
+        screen.onNodeWithContentDescription("Log one for Sugary drinks").performScrollTo().assertIsDisplayed()
+        screen.onNodeWithContentDescription("Adjust Sugary drinks").performScrollTo().assertIsDisplayed()
+        capture("habit-large")
     }
 }

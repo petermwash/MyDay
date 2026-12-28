@@ -5,39 +5,48 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.animation.*
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.ui.Modifier
-import com.nyoike.myday.day.PlanActions
-import com.nyoike.myday.day.DeletePlanDialog
-import com.nyoike.myday.day.DayNoticeBar
-import androidx.compose.runtime.SideEffect
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import androidx.compose.runtime.getValue
-import androidx.core.view.WindowCompat
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.nyoike.myday.day.PlannerEditor
-import com.nyoike.myday.day.PlannerEditorViewModel
+import com.nyoike.myday.day.DayNoticeBar
 import com.nyoike.myday.day.DayScreen
 import com.nyoike.myday.day.DaySurface
 import com.nyoike.myday.day.DayViewModel
+import com.nyoike.myday.day.DeletePlanDialog
+import com.nyoike.myday.day.PlanActions
+import com.nyoike.myday.day.PlannerEditor
+import com.nyoike.myday.day.PlannerEditorViewModel
+import com.nyoike.myday.day.blockWhen
 import com.nyoike.myday.day.rememberLocalTime
+import com.nyoike.myday.habits.*
 import com.nyoike.myday.ui.theme.MyDayTheme
 
 /**
- * My Day's Android entry point. Owns the window and lifecycle while the Day ViewModel
- * owns navigation and selection. Child screens can be rendered with deterministic preview data.
+ * My Day's Android entry point. The Day controller owns the selected date and the
+ * tracker owns its destination and history ID. Both receive one device-day boundary.
+ * Compose retains outgoing surfaces only for the slide and immediately blocks their input.
  */
 class MainActivity : ComponentActivity() {
     /**
-     * Supplies both Activity-scoped ViewModels with the process repository and distinct
+     * Supplies Activity-scoped ViewModels with the process repositories and distinct
      * saved-state handles. Factory initialization never opens SQLite on the main thread.
      */
     private val factory by lazy {
@@ -46,11 +55,15 @@ class MainActivity : ComponentActivity() {
         viewModelFactory {
             initializer { DayViewModel(createSavedStateHandle(), planner, appearance = app.appearance) }
             initializer { PlannerEditorViewModel(createSavedStateHandle(), planner) }
+            initializer { HabitsViewModel(createSavedStateHandle(), app.habits) }
         }
     }
 
     /** Reuses one Day controller across rotations and restores its small saved-state keys. */
     private val day by viewModels<DayViewModel> { factory }
+
+    /** One observer and command owner shared by the due cards and the full tracker. */
+    private val habits by viewModels<HabitsViewModel> { factory }
 
     /** Separates unfinished fields and discard confirmation from the committed database rows. */
     private val editor by viewModels<PlannerEditorViewModel> { factory }
@@ -68,15 +81,21 @@ class MainActivity : ComponentActivity() {
             val state by day.uiState.collectAsStateWithLifecycle()
             val session by editor.uiState.collectAsStateWithLifecycle()
             val nearby by editor.nearby.collectAsStateWithLifecycle()
+            val tracker by habits.uiState.collectAsStateWithLifecycle()
             val sample = rememberLocalTime(
-                showHands = state.surface != DaySurface.Calendar && session == null && state.deleting == null,
+                showHands = !tracker.open && tracker.adjustment == null &&
+                    state.surface != DaySurface.Calendar && session == null && state.deleting == null,
             )
             val now = remember(sample) { derivedStateOf { sample.value.toLocalDateTime() } }
             val liveMinute by remember(sample) {
                 derivedStateOf { sample.value.toInstant().truncatedTo(java.time.temporal.ChronoUnit.MINUTES) }
             }
             val today by remember(now) { derivedStateOf { now.value.toLocalDate() } }
-            LaunchedEffect(today) { day.updateToday(today) }
+            LaunchedEffect(today) {
+                day.updateToday(today)
+                habits.updateToday(today)
+            }
+            val selected = state.date ?: today
             val dark = state.dark ?: isSystemInDarkTheme()
             SideEffect {
                 val bars = WindowCompat.getInsetsController(window, window.decorView)
@@ -85,20 +104,49 @@ class MainActivity : ComponentActivity() {
             }
             MyDayTheme(dark) {
                 val actions = remember { PlanActions(editor::duplicate, editor::reschedule, day::requestDelete) }
+                val habitActions = remember {
+                    HabitActions(habits::navigate, habits::record, habits::edit, habits::reload, habits::adjust)
+                }
                 Column(Modifier.fillMaxSize()) {
-                    Box(Modifier.weight(1f)) {
-                        DayScreen(
-                            state = state, dark = dark, now = now, retry = day::reload,
-                            actions = actions, liveMinute = liveMinute,
-                            show = day::show, chooseDate = day::selectDate, today = day::followNow,
-                            setDark = day::setDark, setMorning = day::setMorning,
-                            openEditor = editor::open, select = day::selectItem, toggle = day::toggleDone,
-                        )
+                    AnimatedContent(targetState = tracker.open, modifier = Modifier.weight(1f),
+                        transitionSpec = {
+                            val sign = if (targetState) 1 else -1
+                            (slideInHorizontally(spring(0.85f, 140f)) { sign * it } + fadeIn()) togetherWith
+                                (slideOutHorizontally { -sign * it / 3 } + fadeOut())
+                        }, label = "Day and habits") { showingHabits ->
+                        Box(Modifier.fillMaxSize().blockWhen(showingHabits != tracker.open)) {
+                            if (showingHabits) {
+                                HabitsScreen(tracker, selected, dark, habitActions,
+                                    day::selectDate, day::followNow, day::setDark)
+                            } else {
+                                DayScreen(
+                                    state = state, dark = dark, now = now, retry = day::reload,
+                                    actions = actions, liveMinute = liveMinute,
+                                    show = day::show, chooseDate = day::selectDate, today = day::followNow,
+                                    setDark = day::setDark, setMorning = day::setMorning,
+                                    openEditor = editor::open, select = day::selectItem, toggle = day::toggleDone,
+                                    habitShortcut = {
+                                        HabitShortcut(tracker, selected, dark) { habits.navigate(true) }
+                                    },
+                                    dailyHabits = { date -> DailyHabits(tracker, date, dark, habitActions) },
+                                )
+                            }
+                        }
                     }
-                    DayNoticeBar(
+                    if (!tracker.open) DayNoticeBar(
                         state.notice, session != null || state.deleting != null || state.pending.isNotEmpty(),
                         day::resolveNotice,
                     )
+                    tracker.error?.let { message ->
+                        Snackbar(Modifier.navigationBarsPadding(), action = {
+                            TextButton(onClick = habits::dismissError) { Text("Dismiss") }
+                        }) { Text(message) }
+                    }
+                }
+                AdjustCheckIn(tracker, habits::enterTotal, habits::closeAdjustment,
+                    habits::discardAdjustment, habits::record)
+                HabitEditor(tracker.editor, habits::change, habits::close, habits::discard) {
+                    habits.save { if (it != selected) day.selectDate(it) }
                 }
                 state.deleting?.let { DeletePlanDialog(it, day::resolveDelete) }
                 PlannerEditor(

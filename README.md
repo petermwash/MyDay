@@ -12,7 +12,14 @@ My Day is an offline Android planner under development. The [implementation plan
 - Tap **Undo** after deleting, editing, moving or changing completion. The most recent action is available for ten seconds, extended by your accessibility settings. After the message disappears there is no recovery bin.
 - **Plans are saved locally.** Reopen My Day and choose the same date to find saved tasks, activities, notes and completion. If a write fails, the editor keeps the draft and offers **Retry save**. Clearing storage or uninstalling removes local records. Automatic backup and device transfer are excluded. See the [storage guide](docs/persistence.md).
 
-The `myday-phase-2` tag keeps the first Room version available for comparison. The `myday-phase-1` tag preserves the previous in-memory planner. The [Phase 0 record](docs/phase-0.md) describes the recovered build. The `myday-phase-0` tag keeps the original launcher available for comparison.
+## Track a habit
+
+- Open **Habits** beside the clock or at the bottom of Calendar. Tap **+ Habit**. Choose **Build** for a daily minimum or **Break or reduce** for a limit, including zero. Set the weekdays, start and optional end.
+- Check in directly from Day details, Calendar or Habits. Use **Adjust** for a total, a correction or an excuse. A break goal needs an explicit **Stayed within limit** check-in. Use **Log +1** to record a later occurrence.
+- Tap the habit name for current and best streaks, weekly consistency and an interactive monthly history. Choose **Edit habit** to change the target, pause, archive or resume. See the [Habits guide and screenshots](docs/habits.md) for the calculation rules.
+- Habits use the same private on-device file as your plans. Uninstalling My Day or clearing its storage removes both.
+
+The `myday-phase-3` tag preserves Day before Habits. The `myday-phase-2` tag keeps the first Room version available for comparison. The `myday-phase-1` tag preserves the previous in-memory planner. The [Phase 0 record](docs/phase-0.md) describes the recovered build. The `myday-phase-0` tag keeps the original launcher available for comparison.
 
 ## Build on a development machine
 

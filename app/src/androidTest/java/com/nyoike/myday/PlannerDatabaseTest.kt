@@ -6,6 +6,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.nyoike.myday.day.data.PlannerDatabase
 import com.nyoike.myday.day.data.RoomPlannerRepository
+import com.nyoike.myday.habits.data.RoomHabitRepository
+import com.nyoike.myday.habits.model.*
 import com.nyoike.myday.day.model.ActivitySlot
 import com.nyoike.myday.day.model.PlanItem
 import com.nyoike.myday.day.model.Track
@@ -186,6 +188,7 @@ class PlannerDatabaseTest {
         }
         migrations.runMigrationsAndValidate(file, 2, true, PlannerDatabase.migration1To2).close()
         migrations.runMigrationsAndValidate(file, 3, true, PlannerDatabase.migration2To3).close()
+        migrations.runMigrationsAndValidate(file, 4, true, PlannerDatabase.migration3To4).close()
         withDatabase { db ->
             val store = RoomPlannerRepository(db.plans())
             val task = PlanItem("task", day, "Order", due = LocalTime.of(1, 15), zoneId = null)
@@ -242,6 +245,74 @@ class PlannerDatabaseTest {
         }
         withDatabase { db ->
             assertEquals(listOf(task, second), RoomPlannerRepository(db.plans()).observe(fall).first())
+        }
+    }
+
+    /**
+     * Replays creation, an absolute total, a correction and a clear. The same key
+     * survives reopen, with a distinct target and weekday mask on the following day.
+     */
+    @Test
+    fun habitRevisionsAndCorrectionsSurviveReopen() {
+        val past = LocalDate.of(2024, 2, 29)
+        val next = past.plusDays(1)
+        val original = HabitRule(past, "Walk", target = 10, unit = "minutes")
+        val revised = original.copy(from = next, target = 30, weekdays = setOf(next.dayOfWeek), end = next)
+        withDatabase { db ->
+            val store = RoomHabitRepository(db.habits())
+            assertTrue(store.observe().first().isEmpty())
+            repeat(2) { store.revise("h", null, original) }
+            repeat(2) { store.record("h", past, next, original, null, CheckIn(3)) }
+            repeat(2) { store.revise("h", original, revised) }
+            repeat(2) { store.record("h", past, next, original, CheckIn(3), CheckIn(10)) }
+            store.record("h", next, next, revised, null, CheckIn(15))
+        }
+        withDatabase { db ->
+            val store = RoomHabitRepository(db.habits())
+            val habit = store.observe().first().single()
+            assertEquals(listOf(original, revised), habit.rules)
+            assertEquals(mapOf(past to CheckIn(10), next to CheckIn(15)), habit.logs)
+            assertEquals(Streaks(1, 1), habit.streaks(next))
+            repeat(2) { store.record("h", next, next, revised, CheckIn(15), null) }
+        }
+        withDatabase { db ->
+            val habit = RoomHabitRepository(db.habits()).observe().first().single()
+            assertEquals(mapOf(past to CheckIn(10)), habit.logs)
+            assertEquals(Outcome.Unlogged, habit.outcome(next, next))
+        }
+    }
+
+    /** Racing observations, stale revisions and unsafe backdating all leave confirmed results intact. */
+    @Test
+    fun protectedHabitWritesAndScheduleConflicts() {
+        val start = LocalDate.of(2026, 12, 31)
+        val next = start.plusDays(1)
+        val limit = HabitRule(start, "Soda", goal = Goal.Break, target = 0)
+        val yes = CheckIn(0, confirmed = true)
+        val paused = limit.copy(from = next, mode = HabitMode.Paused)
+        withDatabase { db ->
+            val store = RoomHabitRepository(db.habits())
+            store.revise("id", null, limit)
+            store.record("id", start, start, limit, null, yes)
+            assertTrue(runCatching { store.record("id", start, start, limit, null, CheckIn(1)) }
+                .exceptionOrNull() is HabitConflict)
+            assertTrue(runCatching { store.record("id", next, start, limit, null, yes) }
+                .exceptionOrNull() is IllegalArgumentException)
+            assertTrue(runCatching { store.revise("id", limit, limit.copy(target = 5)) }
+                .exceptionOrNull() is HabitConflict)
+            store.revise("id", limit, paused)
+            assertTrue(runCatching { store.record("id", next, next, limit, null, yes) }
+                .exceptionOrNull() is HabitConflict)
+            assertTrue(runCatching { store.record("id", next, next, paused, null, yes) }
+                .exceptionOrNull() is IllegalArgumentException)
+            assertTrue(runCatching { store.revise("id", limit, paused.copy(mode = HabitMode.Archived)) }
+                .exceptionOrNull() is HabitConflict)
+        }
+        withDatabase { db ->
+            val habit = RoomHabitRepository(db.habits()).observe().first().single()
+            assertEquals(mapOf(start to yes), habit.logs)
+            assertEquals(listOf(limit, paused), habit.rules)
+            assertEquals(Streaks(1, 1), habit.streaks(next.plusWeeks(1)))
         }
     }
 }

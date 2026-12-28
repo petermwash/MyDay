@@ -14,6 +14,7 @@ import androidx.room.Upsert
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.nyoike.myday.day.model.PlanConflict
+import com.nyoike.myday.habits.data.*
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -103,10 +104,16 @@ internal interface PlanDao {
  * Private on-device planner store. Export each version before changing its shape and add
  * a populated upgrade test. An unsupported schema must fail visibly without deleting data.
  */
-@Database(entities = [PlanRow::class], version = 3, exportSchema = true)
+@Database(
+    entities = [PlanRow::class, HabitRow::class, RuleRow::class, LogRow::class],
+    version = 4, exportSchema = true,
+)
 internal abstract class PlannerDatabase : RoomDatabase() {
     /** Returns Room's generated implementation bound to this connection pool. */
     abstract fun plans(): PlanDao
+
+    /** Shares the existing local file while keeping the two observation paths independent. */
+    abstract fun habits(): HabitDao
 
     /** Production and file-backed tests use the same builder and migration registry. */
     companion object {
@@ -135,13 +142,36 @@ internal abstract class PlannerDatabase : RoomDatabase() {
             }
         }
 
+        /** Adds empty habit tables without rewriting any plan or seeding example data. */
+        val migration3To4 = object : Migration(3, 4) {
+            /** Composite keys cover both foreign-key lookup and the one-result-per-day invariant. */
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE habits (id TEXT NOT NULL PRIMARY KEY)")
+                db.execSQL("""
+                    CREATE TABLE habit_rules (
+                        habitId TEXT NOT NULL, firstDay INTEGER NOT NULL, name TEXT NOT NULL,
+                        isLimit INTEGER NOT NULL, target INTEGER NOT NULL, unit TEXT NOT NULL,
+                        days INTEGER NOT NULL, lastDay INTEGER, mode TEXT NOT NULL,
+                        PRIMARY KEY(habitId, firstDay), FOREIGN KEY(habitId) REFERENCES habits(id)
+                    )
+                """)
+                db.execSQL("""
+                    CREATE TABLE habit_logs (
+                        habitId TEXT NOT NULL, day INTEGER NOT NULL, amount INTEGER,
+                        confirmed INTEGER NOT NULL, excused INTEGER NOT NULL,
+                        PRIMARY KEY(habitId, day), FOREIGN KEY(habitId) REFERENCES habits(id)
+                    )
+                """)
+            }
+        }
+
         /**
          * Creates a lazy database using the process [context]. Only tests override [name]
          * so their files can be reopened independently of the user's real planner.
          */
         fun open(context: Context, name: String = "planner.db"): PlannerDatabase =
             Room.databaseBuilder(context.applicationContext, PlannerDatabase::class.java, name)
-                .addMigrations(migration1To2, migration2To3)
+                .addMigrations(migration1To2, migration2To3, migration3To4)
                 .build()
     }
 }

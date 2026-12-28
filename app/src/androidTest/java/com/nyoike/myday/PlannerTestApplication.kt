@@ -7,6 +7,8 @@ import androidx.test.runner.AndroidJUnitRunner
 import com.nyoike.myday.day.data.PlannerDatabase
 import com.nyoike.myday.day.data.RoomPlannerRepository
 import com.nyoike.myday.day.model.PlannerRepository
+import com.nyoike.myday.habits.data.RoomHabitRepository
+import com.nyoike.myday.habits.model.HabitRepository
 import java.util.UUID
 import org.junit.rules.ExternalResource
 
@@ -17,6 +19,9 @@ class PlannerTestApplication : MyDayApplication() {
 
     /** Injected by [PlannerFileRule] before the Compose Activity starts. */
     override lateinit var planner: PlannerRepository
+
+    /** The navigation host must observe only the isolated fixture, including after reopen. */
+    override lateinit var habits: HabitRepository
 }
 
 /** Ensures installed interaction tests receive the same isolated application as Robolectric. */
@@ -45,6 +50,7 @@ class PlannerFileRule : ExternalResource() {
     override fun before() {
         database = PlannerDatabase.open(app, name)
         app.planner = RoomPlannerRepository(database.plans())
+        app.habits = RoomHabitRepository(database.habits())
     }
 
     /** Simulates a fresh process's database and repository after the previous Activity finishes. */

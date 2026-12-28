@@ -83,3 +83,7 @@ The offline run passed all 55 host checks with zero skips. The suite includes 13
 These Android interactions use Robolectric API 36 with isolated files. No test device was connected for this run. Physical TalkBack, keyboard, force-stop, reboot, reduced-motion settings and frame timing remain release checks.
 
 The debug app and instrumentation APKs built offline and both signatures verified. Lint reported zero errors and twelve toolchain, target or dependency version advisories. The handwritten KDoc check passed. All local file links in the 293 generated Dokka pages resolve. The existing AndroidX warning about the inherited `MenuHost.addMenuProvider` parameter `Lifecycle.State` remains.
+
+## Habits on Day
+
+Use the **Habits** ring beside the clock or on Calendar to open the tracker at the displayed date. Its sweep represents the proportion of non-excused goals met. Tap the dial or open Calendar for the **Daily habits** cards after the plans. A future goal is visible and read-only. The habit name opens its [full history](habits.md) and a correction here changes the same underlying observation. The rings and check-ins have their own completion counts, independent of task completion and scheduled time arcs.

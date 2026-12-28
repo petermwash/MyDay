@@ -5,9 +5,11 @@ import com.nyoike.myday.day.data.AppearanceStore
 import com.nyoike.myday.day.data.PlannerDatabase
 import com.nyoike.myday.day.data.RoomPlannerRepository
 import com.nyoike.myday.day.model.PlannerRepository
+import com.nyoike.myday.habits.data.RoomHabitRepository
+import com.nyoike.myday.habits.model.HabitRepository
 
 /**
- * Process-level dependency owner. Both ViewModels receive the same repository through
+ * Process-level dependency owner. Feature ViewModels receive shared repositories through
  * constructor injection. The database lives across Activity recreation without holding
  * a screen, and Room opens the physical file on the first background query.
  *
@@ -18,8 +20,14 @@ open class MyDayApplication : Application() {
     /** Separate appearance preferences keep theme changes independent of Room invalidation. */
     open val appearance: AppearanceStore? by lazy { AppearanceStore(this) }
 
-    /** Lazily creates exactly one production store for this application process. */
+    /** Opens one shared pool lazily so plan and habit invalidations stay coordinated. */
+    private val database by lazy { PlannerDatabase.open(this) }
+
+    /** Both destinations read and mutate the same habit history. */
+    open val habits: HabitRepository by lazy { RoomHabitRepository(database.habits()) }
+
+    /** Reuses the shared pool for the clock and the planner editor. */
     open val planner: PlannerRepository by lazy {
-        RoomPlannerRepository(PlannerDatabase.open(this).plans())
+        RoomPlannerRepository(database.plans())
     }
 }

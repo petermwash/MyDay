@@ -46,6 +46,7 @@ import kotlinx.coroutines.flow.drop
 /**
  * Shows the week containing [selected] with a separate indicator for [today].
  * Selecting a weekday or swiping a week invokes [chooseDate]. The month button opens [openCalendar].
+ * The month and Calendar action wrap as whole labels when the font grows.
  * Using a light-mode gradient for selection keeps white numbers readable in either mode.
  */
 @Composable
@@ -61,12 +62,13 @@ fun WeekDock(
             .clip(RoundedCornerShape(26.dp)).background(MaterialTheme.colorScheme.surface)
             .padding(horizontal = 6.dp).padding(bottom = 10.dp),
     ) {
-        Row(
+        FlowRow(
             Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .clickable(role = Role.Button, onClickLabel = "Open calendar", onClick = openCalendar)
                 .padding(horizontal = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.Center,
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             Text(selected.format(DateTimeFormatter.ofPattern("MMMM yyyy")),
                 color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
@@ -129,6 +131,8 @@ fun WeekDock(
  * @param chooseDate Pins the date after a swipe settles or a side item is tapped.
  * @param close Returns to the dial without clearing a pinned day.
  * @param today Returns to live date tracking and closes the calendar.
+ * @param habitShortcut Opens Habits with the shared selected date and progress indicator.
+ * @param dailyHabits Check-in cards for the particular date of an agenda page.
  * @param actions Per-plan commands shared with details.
  * @param currentDate Real local date for the independent today marker.
  * @param modifier Layer translation supplied by the parent during the 650 ms transition.
@@ -148,6 +152,8 @@ fun CalendarPanel(
     modifier: Modifier = Modifier,
     actions: PlanActions = PlanActions(),
     currentDate: LocalDate = LocalDate.now(),
+    habitShortcut: @Composable () -> Unit = {},
+    dailyHabits: @Composable (LocalDate) -> Unit = {},
 ) {
     var picking by remember { mutableStateOf(false) }
     // Use the exact civil-date range accepted by Material's picker, including leap days.
@@ -237,10 +243,14 @@ fun CalendarPanel(
         ) { (date, snapshot) ->
             AgendaPanel(
                 snapshot, date, date.format(DateTimeFormatter.ofPattern("EEEE, d MMMM")),
-                dark, select, edit, toggle, Modifier.fillMaxSize().blockWhen(date != selected), actions,
+                dark, select, edit, toggle, Modifier.fillMaxSize().blockWhen(date != selected), actions, dailyHabits,
             )
         }
-        Box(Modifier.fillMaxWidth().padding(horizontal = 18.dp), contentAlignment = Alignment.CenterEnd) {
+        FlowRow(
+            Modifier.fillMaxWidth().padding(horizontal = 18.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            habitShortcut()
             AddPlanButton(add)
         }
     }
