@@ -18,10 +18,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.*
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import com.nyoike.myday.day.model.PlanItem
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,7 +44,7 @@ import kotlinx.coroutines.flow.drop
 
 /**
  * Shows the week containing [selected] with a separate indicator for [today].
- * Selecting a weekday invokes [chooseDate]. The month button opens [openCalendar].
+ * Selecting a weekday or swiping a week invokes [chooseDate]. The month button opens [openCalendar].
  * Using a light-mode gradient for selection keeps white numbers readable in either mode.
  */
 @Composable
@@ -70,7 +71,18 @@ fun WeekDock(
                 color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
             Text("Calendar ↑", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
         }
-        Row(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().pointerInput(selected) {
+            var drag = 0f
+            detectHorizontalDragGestures(
+                onDragStart = { drag = 0f },
+                onDragEnd = {
+                    if (abs(drag) > size.width * 0.15f) chooseDate(selected.plusWeeks(if (drag > 0) -1 else 1))
+                },
+            ) { change, dx ->
+                change.consume()
+                drag += dx
+            }
+        }) {
             repeat(7) { index ->
                 val date = start.plusDays(index.toLong())
                 val active = selected == date
@@ -101,6 +113,12 @@ fun WeekDock(
  * Presents the original perspective date carousel. Epoch days provide stable keys even
  * when the calendar is restored after midnight. Only settled pages change the selection.
  *
+ * @param state Shared selection and all current records, including crossing intervals.
+ * @param dark Theme used to render the agenda's category markers.
+ * @param add Opens a blank draft for the chosen date.
+ * @param select Expands the chosen record by ID on this page.
+ * @param edit Opens the existing item in the same editor as the clock.
+ * @param toggle Applies completion to every occurrence of this record.
  * @param selected Initial date or last committed choice from Day.
  * @param chooseDate Pins the date after a swipe settles or a side item is tapped.
  * @param close Returns to the dial without clearing a pinned day.
@@ -109,22 +127,36 @@ fun WeekDock(
  */
 @Composable
 fun CalendarPanel(
+    state: DayUiState,
     selected: LocalDate,
+    dark: Boolean,
     chooseDate: (LocalDate) -> Unit,
     close: () -> Unit,
     today: () -> Unit,
+    add: () -> Unit,
+    select: (String, LocalDate) -> Unit,
+    edit: (PlanItem) -> Unit,
+    toggle: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var picking by remember { mutableStateOf(false) }
     val pivot = Int.MAX_VALUE / 2
     val pager = rememberPagerState(initialPage = pivot + selected.toEpochDay().toInt()) { Int.MAX_VALUE }
     val scope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme
-    LaunchedEffect(pager) {
+    val latestChoice by rememberUpdatedState(chooseDate)
+    LaunchedEffect(selected) {
+        val page = pivot + selected.toEpochDay().toInt()
+        if (page != pager.settledPage) pager.scrollToPage(page)
+    }
+    LaunchedEffect(pager, state.surface) {
+        if (state.surface != DaySurface.Calendar) return@LaunchedEffect
         snapshotFlow { pager.settledPage }.drop(1).collect { page ->
             val date = LocalDate.ofEpochDay((page - pivot).toLong())
-            chooseDate(date)
+            latestChoice(date)
         }
     }
+    if (picking) PickDate(selected, { picking = false }, chooseDate)
     Column(
         modifier.fillMaxSize().background(colors.background).safeDrawingPadding().padding(vertical = 20.dp),
     ) {
@@ -134,15 +166,17 @@ fun CalendarPanel(
         ) {
             Text(selected.format(DateTimeFormatter.ofPattern("MMM yyyy")),
                 color = colors.onBackground, fontSize = 24.sp,
-                fontWeight = FontWeight.Black, modifier = Modifier.weight(1f))
+                fontWeight = FontWeight.Black, modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                    .testTag("jump-date").clickable(role = Role.Button, onClickLabel = "Choose date") { picking = true }
+                    .padding(vertical = 8.dp))
             TextButton(onClick = today) { Text("Today") }
             TextButton(onClick = close) { Text("Done") }
         }
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(8.dp))
         BoxWithConstraints(Modifier.fillMaxWidth().height(108.dp)) {
             val width = 68.dp
             HorizontalPager(
-                state = pager, pageSize = PageSize.Fixed(width),
+                modifier = Modifier.testTag("carousel"), state = pager, pageSize = PageSize.Fixed(width),
                 contentPadding = PaddingValues(horizontal = ((maxWidth - width) / 2).coerceAtLeast(0.dp)),
             ) { page ->
                 val date = LocalDate.ofEpochDay((page - pivot).toLong())
@@ -161,7 +195,7 @@ fun CalendarPanel(
                         .background(if (active) colors.primary.copy(alpha = 0.12f) else Color.Transparent)
                         .selectable(active, role = Role.Button) {
                             scope.launch { pager.animateScrollToPage(page) }
-                        },
+                        }.semantics { contentDescription = date.toString() },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
@@ -172,6 +206,7 @@ fun CalendarPanel(
             }
         }
         AnimatedContent(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
             targetState = selected,
             transitionSpec = {
                 val direction = if (targetState > initialState) 1 else -1
@@ -180,12 +215,13 @@ fun CalendarPanel(
             },
             label = "Day agenda",
         ) { date ->
-            Column(Modifier.fillMaxWidth().padding(24.dp)) {
-                Text(date.format(DateTimeFormatter.ofPattern("EEEE, d MMMM")),
-                    fontWeight = FontWeight.Bold, fontSize = 22.sp, color = colors.onBackground)
-                Spacer(Modifier.height(12.dp))
-                Text("No activities scheduled", color = colors.onSurfaceVariant)
-            }
+            AgendaPanel(
+                state, date, date.format(DateTimeFormatter.ofPattern("EEEE, d MMMM")),
+                dark, select, edit, toggle, Modifier.fillMaxSize().blockWhen(date != selected),
+            )
+        }
+        Box(Modifier.fillMaxWidth().padding(horizontal = 18.dp), contentAlignment = Alignment.CenterEnd) {
+            AddPlanButton(add)
         }
     }
 }

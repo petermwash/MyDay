@@ -1,6 +1,6 @@
 package com.nyoike.myday.day
 
-import android.text.format.DateFormat
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -18,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,13 +31,15 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.tooling.preview.Preview
+import com.nyoike.myday.day.model.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -83,6 +86,9 @@ fun rememberLocalTime(): State<LocalDateTime> {
  * @param today Clears the day and half-day overrides.
  * @param setDark Receives the next theme when the user presses the sun or moon.
  * @param setMorning Receives the destination of the AM/PM flip.
+ * @param openEditor Starts an item on the selected date and half-day or edits the supplied item.
+ * @param select Highlights an item by ID and opens its full text.
+ * @param toggle Changes one item's completion on every surface.
  */
 @Composable
 fun DayScreen(
@@ -94,6 +100,9 @@ fun DayScreen(
     today: () -> Unit,
     setDark: (Boolean) -> Unit,
     setMorning: (Boolean) -> Unit,
+    openEditor: (LocalDate, Boolean, PlanItem?) -> Unit,
+    select: (String, LocalDate) -> Unit,
+    toggle: (String) -> Unit,
 ) {
     val minute by remember(now) { derivedStateOf { now.value.truncatedTo(ChronoUnit.MINUTES) } }
     val selected = state.displayedDate(minute)
@@ -112,18 +121,25 @@ fun DayScreen(
         if (detailsOpen) 1f else 0f, spring(dampingRatio = 0.85f, stiffness = 90f),
         label = "Dashboard",
     )
-    val pattern = if (LocalInspectionMode.current || DateFormat.is24HourFormat(LocalContext.current)) "HH:mm" else "h:mm a"
-    val time = minute.format(DateTimeFormatter.ofPattern(pattern))
+    val time = minute.format(timeFormat())
+    val add = { openEditor(selected, morning, null) }
+    val edit: (PlanItem) -> Unit = { openEditor(it.date, morning, it) }
+    val agenda = remember(state.items, selected) { state.items.agenda(selected) }
+    val am = remember(agenda, selected) { agenda.arcs(selected, true) }
+    val pm = remember(agenda, selected) { agenda.arcs(selected, false) }
+    val currentMinute = if (selected == minute.toLocalDate()) minute.hour * 60 + minute.minute else null
     BackHandler(state.surface != DaySurface.Clock) { show(DaySurface.Clock) }
     BoxWithConstraints(Modifier.fillMaxSize().background(Ink)) {
         // Avoid collapsing the face when rotated onto a short display or using large text.
-        val contentHeight = maxOf(maxHeight, 640.dp)
+        val wide = maxWidth >= 640.dp
+        val largeText = androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.4f
+        val contentHeight = maxOf(maxHeight, if (largeText) 1000.dp else if (wide) 660.dp else 720.dp)
         Canvas(Modifier.fillMaxSize()) {
             drawCircle(Paper, hypot(size.width, size.height) * reveal, origin)
         }
         if (calendar < 1f) {
             Column(
-                Modifier.fillMaxSize().graphicsLayer {
+                Modifier.fillMaxSize().blockWhen(calendarOpen).graphicsLayer {
                     translationY = -size.height * calendar
                     scaleX = 1f - calendar * 0.05f
                     scaleY = scaleX
@@ -148,7 +164,7 @@ fun DayScreen(
                     }
                     val background = MaterialTheme.colorScheme.surface
                     val control = Modifier.size(48.dp).clip(CircleShape).background(background)
-                    Box(control.clickable(role = Role.Button) { setMorning(!morning) },
+                    Box(control.clickable(role = Role.Button, onClickLabel = "Switch schedule period") { setMorning(!morning) },
                         contentAlignment = Alignment.Center) {
                         Text(if (morning) "AM" else "PM", fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface)
@@ -157,44 +173,69 @@ fun DayScreen(
                         origin = it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f)
                     }) { setDark(!dark) }
                 }
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    FlippingClock(now, colors, morning, time, details, detailsOpen,
-                        moveDay = { chooseDate(selected.plusDays(it)) }) {
-                        show(if (detailsOpen) DaySurface.Clock else DaySurface.Details)
-                    }
+                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    val inset = if (wide) this.maxWidth * 0.24f else this.maxHeight * 0.26f
+                    val displacement = with(androidx.compose.ui.platform.LocalDensity.current) { inset.toPx() }
+                    FlippingClock(
+                        now, colors, morning, time, details, detailsOpen, wide, displacement,
+                        am, pm, currentMinute, state.selectedId,
+                        moveDay = { chooseDate(selected.plusDays(it)) },
+                        select = { select(it, selected) },
+                    ) { show(if (detailsOpen) DaySurface.Clock else DaySurface.Details) }
                     if (details > 0f) {
-                        Column(
-                            Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.44f)
-                                .graphicsLayer {
-                                    translationX = size.width * (1f - details)
-                                    alpha = details.coerceIn(0f, 1f)
-                                }.padding(horizontal = 24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Text(if (selected == minute.toLocalDate()) "Today’s flow" else "Day’s flow",
-                                fontWeight = FontWeight.Black, fontSize = 24.sp,
-                                color = MaterialTheme.colorScheme.onBackground)
-                            Spacer(Modifier.height(12.dp))
-                            Text("No activities scheduled", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
+                        val bounds = if (wide) Modifier.align(Alignment.CenterEnd).fillMaxWidth(0.50f)
+                            .fillMaxHeight()
+                        else Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.50f)
+                        AgendaPanel(
+                            state, selected,
+                            if (selected == minute.toLocalDate()) "Today’s flow" else "Day’s flow",
+                            dark, select, edit, toggle,
+                            bounds.blockWhen(!detailsOpen).graphicsLayer {
+                                translationX = size.width * (1f - details)
+                                alpha = details.coerceIn(0f, 1f)
+                            },
+                        )
                     }
                 }
-                Text(time, fontWeight = FontWeight.Bold, fontSize = 26.sp,
-                    color = MaterialTheme.colorScheme.onBackground)
-                Text(if (state.date == null && state.morning == null) "Now" else "Return to today",
-                    Modifier.clip(CircleShape).clickable(onClick = today).padding(14.dp),
-                    fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(
+                    Modifier.padding(horizontal = 18.dp, vertical = 6.dp).widthIn(max = 540.dp).fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Now", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                        Text(time, fontWeight = FontWeight.Black, fontSize = 21.sp,
+                            color = MaterialTheme.colorScheme.onBackground)
+                    }
+                    TextButton(onClick = today) { Text("Today") }
+                    AddPlanButton(add)
+                }
                 WeekDock(selected, minute.toLocalDate(), chooseDate) { show(DaySurface.Calendar) }
             }
         }
         if (calendar > 0f) {
             CalendarPanel(
-                selected, chooseDate, { show(DaySurface.Clock) }, today,
-                Modifier.graphicsLayer { translationY = size.height * (1f - calendar) },
+                state, selected, dark, chooseDate, { show(DaySurface.Clock) }, today,
+                add, select, edit, toggle,
+                Modifier.blockWhen(!calendarOpen).graphicsLayer { translationY = size.height * (1f - calendar) },
             )
         }
     }
 }
+
+/**
+ * Removes accessibility actions and consumes pointer events on an outgoing surface before
+ * its children receive them. The layer can finish drawing without a second user action.
+ *
+ * @receiver Root of the animated panel or group.
+ * @param blocked True once the logical destination no longer accepts interactions.
+ */
+internal fun Modifier.blockWhen(blocked: Boolean): Modifier =
+    if (!blocked) this else clearAndSetSemantics { }.pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+        }
+    }
 
 /**
  * Plays the recovered pull, turn and release sequence on each half-day change.
@@ -207,6 +248,13 @@ fun DayScreen(
  * @param time Accessible minute-precision time, avoiding second-by-second announcements.
  * @param details Fraction of the transition into the reduced dashboard clock.
  * @param compact Whether the details view is the current destination.
+ * @param wide Uses a horizontal split when space allows, otherwise stacks the list vertically.
+ * @param displacement Distance from the full dial to the details position in pixels.
+ * @param am Morning projection. The visible side changes only when the flip passes 90 degrees.
+ * @param pm Afternoon projection, also computed from the current list of records.
+ * @param currentMinute Real local minute of day, null on other dates.
+ * @param selectedId Item highlighted on the dial.
+ * @param select Opens the agenda from a tapped gradient arc.
  * @param moveDay Requests the adjacent day after a horizontal swipe. Short or cancelled
  * drags spring home without changing the date. The week dock offers the same dates by tap.
  * @param onClick Toggles the dashboard and full face.
@@ -214,7 +262,9 @@ fun DayScreen(
 @Composable
 private fun FlippingClock(
     now: State<LocalDateTime>, colors: ClockColors, morning: Boolean, time: String,
-    details: Float, compact: Boolean, moveDay: (Long) -> Unit, onClick: () -> Unit,
+    details: Float, compact: Boolean, wide: Boolean, displacement: Float,
+    am: List<ScheduleArc>, pm: List<ScheduleArc>, currentMinute: Int?, selectedId: String?,
+    moveDay: (Long) -> Unit, select: (String) -> Unit, onClick: () -> Unit,
 ) {
     val latestMove by rememberUpdatedState(moveDay)
     var drag by remember { mutableFloatStateOf(0f) }
@@ -239,6 +289,10 @@ private fun FlippingClock(
             turn.animateTo(target, spring(dampingRatio = 0.55f, stiffness = 90f))
         }
     }
+    val front by remember { derivedStateOf { turn.value <= 90f } }
+    val visible = if (front) am else pm
+    val tap by rememberUpdatedState(onClick)
+    val choose by rememberUpdatedState(select)
     ClockFace(
         now, colors, listOf("FOCUS", "COLLABORATION", "REST"),
         Modifier.aspectRatio(1f).pointerInput(compact) {
@@ -259,16 +313,30 @@ private fun FlippingClock(
                 drag = (drag + dx / size.width).coerceIn(-0.42f, 0.42f)
             }
         }.graphicsLayer {
-            translationX = size.width * offset * (1f - pull.value)
+            translationX = size.width * offset * (1f - pull.value) - if (wide) displacement * details else 0f
             rotationY = turn.value
             rotationX = -12f * pull.value
             cameraDistance = 16f * density
-            scaleY = (1f - 0.4f * pull.value) * (1f - 0.52f * details)
+            scaleY = (1f - 0.4f * pull.value) * (1f - (if (wide) 0.30f else 0.52f) * details)
             scaleX = if (turn.value > 90f) -scaleY else scaleY
-            translationY = -size.height * 0.23f * details
-        }.clip(CircleShape).clickable(role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = if (compact) "Close details, $time" else "Day details, $time" },
-        compact = compact,
+            translationY = if (wide) 0f else -displacement * details
+        }.clip(CircleShape).pointerInput(visible, compact) {
+            detectTapGestures { point ->
+                val id = if (compact) null else visible.hit(
+                    point.x / size.width - 0.5f, point.y / size.height - 0.5f,
+                )
+                if (id == null) tap() else choose(id)
+            }
+        }.semantics(mergeDescendants = true) {
+            role = Role.Button
+            contentDescription = if (compact) "Close details, $time" else "Day details, $time"
+            onClick {
+                tap()
+                true
+            }
+        },
+        compact = compact, arcs = visible, selectedId = selectedId,
+        currentMinute = currentMinute?.takeIf { (it < 720) == front }?.rem(720),
     )
 }
 
@@ -303,25 +371,4 @@ private fun ThemeToggle(dark: Boolean, modifier: Modifier, onClick: () -> Unit) 
                 center - Offset(radius * 0.35f, radius * 0.45f))
         }
     }
-}
-
-/** Freezes a morning sample so the light clock can be reviewed without waiting for a time tick. */
-@Preview(widthDp = 390, heightDp = 840)
-@Composable
-private fun LightClockPreview() {
-    ClockPreview(false)
-}
-
-/** Renders the same sample in charcoal for direct comparison of dial and control contrast. */
-@Preview(widthDp = 390, heightDp = 840)
-@Composable
-private fun DarkClockPreview() {
-    ClockPreview(true)
-}
-
-/** Supplies a stable preview selection and inert actions for the requested [dark] appearance. */
-@Composable
-private fun ClockPreview(dark: Boolean) {
-    val now = remember { mutableStateOf(LocalDateTime.of(2026, 12, 28, 10, 9, 34)) }
-    MyDayTheme(dark) { DayScreen(DayUiState(), dark, now, {}, {}, {}, {}, {}) }
 }

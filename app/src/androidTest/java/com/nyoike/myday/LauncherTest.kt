@@ -5,14 +5,17 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
 
 /**
  * Verifies the installed APK, visible Day surface and restoration of selection across
  * activity recreation. Tests drive semantic buttons instead of device-specific pixels.
  */
+@RunWith(AndroidJUnit4::class)
 class LauncherTest {
     /** Starts the registered Android launcher and waits for the initial composition. */
     @get:Rule

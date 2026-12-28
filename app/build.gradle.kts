@@ -40,6 +40,11 @@ android {
     buildFeatures {
         compose = true
     }
+    // Exercise the same Compose interactions on a host Android runtime and a real device.
+    testOptions.unitTests.isIncludeAndroidResources = true
+    sourceSets.named("test") {
+        kotlin.directories += "src/androidTest/java"
+    }
 }
 
 dependencies {
@@ -54,6 +59,10 @@ dependencies {
     implementation(libs.androidx.compose.material3)
 
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.junit)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
     // Parse handwritten declarations in JVM tests only. The compiler stays out of the APK.
     testImplementation(libs.kotlin.compiler.embeddable)
     androidTestImplementation(libs.androidx.junit)
@@ -66,6 +75,8 @@ dependencies {
 
 // Comments need to invalidate the documentation check even when bytecode is unchanged.
 tasks.withType<Test>().configureEach {
+    maxHeapSize = "1024m"
+    systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
     inputs.files(fileTree("src") { include("**/*.kt") })
         .withPathSensitivity(PathSensitivity.RELATIVE)
 }

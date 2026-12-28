@@ -1,8 +1,10 @@
 # My Day • Code review and implementation plan
 
-**Status — [Phase 0 verified](docs/phase-0.md), Phase 1 in progress.** The existing `com.nyoike.myday` project now builds, syncs and launches. The [Day screen](app/src/main/java/com/nyoike/myday/day/DayScreen.kt) and [ViewModel](app/src/main/java/com/nyoike/myday/day/DayViewModel.kt) start the port of the [recovered planner and clock gist](docs/reference/planner-clock.gist.txt).
+**Status — [Phase 0 verified](docs/phase-0.md) and [Phase 1 implemented](docs/day.md#verification).** The [Day screen](app/src/main/java/com/nyoike/myday/day/DayScreen.kt) and [ViewModel](app/src/main/java/com/nyoike/myday/day/DayViewModel.kt) adapt the [recovered planner and clock gist](docs/reference/planner-clock.gist.txt). All 28 host checks passed, including the shared Android interactions. Physical-device checks remain on the release checklist.
 
-**Current scope** — The clock, half-day selection, theme switch, empty details panel, week dock and date carousel are available for review. The [KDoc test](app/src/test/java/com/nyoike/myday/KDocCoverageTest.kt) checks production and test Kotlin. Remaining Phase 1 work includes the editor, detailed event rendering with test fixtures, large-screen layouts and motion checks. Data entry and storage follow in the next milestones. No demo schedules ship.
+**Current scope** — The [Day guide](docs/day.md) describes the in-memory planner, editor and rendering checks. The [editor](app/src/main/java/com/nyoike/myday/day/PlannerEditor.kt) accepts activities and tasks for any selected day. The [schedule](app/src/main/java/com/nyoike/myday/day/model/Planner.kt) supplies the clock, details and calendar. Sample entries exist only in debug previews and tests. The [KDoc test](app/src/test/java/com/nyoike/myday/KDocCoverageTest.kt) includes production, preview and test Kotlin.
+
+**Phase 2 boundary** — The app starts empty. New entries and edits survive activity recreation while the Day ViewModel remains alive. They are lost when that session ends. Room, schema migration tests, backup exclusions and durable restore after a fresh launch are the next milestone.
 
 **First end-to-end milestone** — Choose tomorrow on the calendar, add a timed activity, see its matching arc and card, close the app and find the same activity offline after reopening. The three clock hands keep real time throughout. A fresh install starts empty.
 
@@ -196,7 +198,7 @@ Implementation is authorized. Work in small, reviewable changes. Apply the MVVM 
 | Order | Deliverable | Ready when |
 | --- | --- | --- |
 | 0 | Preserve baseline and recover build | Starter launches, Gradle sync, unit tests, lint and repeat offline assembly pass. Shared cache is untouched by recovery. |
-| 1 | MVVM shell, documentation checks and recovered design | KDoc checks run. Both themes, three hands, tracks, flip, details, dock, carousel and editor can be reviewed with fixed-time previews or test fixtures. No demo entries ship. |
+| 1 | MVVM shell, documentation checks and recovered design | [Completed with fixed-time previews and tests](docs/day.md#verification). Both themes, three hands, tracks, flip, details, dock, carousel and editor are available. No demo records populate the app. |
 | 2 | First persistent planner workflow | Room, migration tests and backup exclusions are in place. Tomorrow's activity survives restart, appears in all Day views and remains editable. |
 | 3 | Complete Day | Tasks, independent time selection, completion, overlap, undo, date boundaries, Back, editor recovery, accessibility and clock checks pass. |
 | 4 | Habits | Build and reduce goals share check-ins with Day. Schedule changes, pauses and corrections pass history and streak tests. |

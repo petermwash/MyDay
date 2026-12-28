@@ -4,10 +4,11 @@ My Day is an offline Android planner under development. The [implementation plan
 
 ## Try the Day screen
 
-- Tap a weekday or swipe the clock left or right to change dates. Tap **Calendar**, swipe the date carousel, then use **Done** or Back. **Today** returns to local time.
-- Tap the clock for the day's details. The agenda starts empty. Adding and storing activities is a later milestone.
+- Tap a weekday, swipe the dock by a week or swipe the clock by a day. In **Calendar**, tap the month to jump to a date or swipe the carousel. **Today** returns to local time.
+- Use **+ Add** on the clock, details or calendar. Pick **Task** for an optional deadline or **Activity** for a time block. Tap the times for minute precision, or drag the ribbon to move the whole block. Select **Next day** for an overnight end.
+- Tap a colored arc to open its entry. Tap the dial for the complete agenda. The checkboxes and **Edit** actions work from both details and calendar.
 - Tap **AM** or **PM** to flip the schedule. The dial and digital time always show device time. Use the sun or moon to change the palette.
-- The Day ViewModel restores small selections after Android recreates the screen. Durable preferences and record storage are still pending.
+- **Phase 1 uses temporary storage.** Entries survive rotation while the Activity's ViewModel is retained. Closing the activity permanently, force-stopping the app or losing its process clears the schedule. Phase 2 adds durable storage. Avoid relying on this build for important reminders.
 
 The [Phase 0 record](docs/phase-0.md) describes the recovered build. The `myday-phase-0` tag keeps the original launcher available for comparison.
 
@@ -24,7 +25,7 @@ The project uses the Gradle 9.3.1 wrapper, Android Gradle Plugin 9.1.0 with buil
 
 Run the first command online to populate missing dependencies. To diagnose a suspected cache problem, point `GRADLE_USER_HOME` at a fresh directory outside the project for both commands. A successful offline build then confirms the required artifacts are available in that directory. Preserve the existing shared cache.
 
-The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. With only the intended test emulator connected, run `./gradlew :app:connectedDebugAndroidTest`. Reports are under `app/build/reports/`.
+The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. The JVM suite includes native-rendered Robolectric API 36 tests. Its first run needs the Android runtime from Maven Central in addition to Gradle's dependencies. With only the intended device connected, run `./gradlew :app:connectedDebugAndroidTest` to exercise the shared interaction checks on Android. Reports are under `app/build/reports/`.
 
 ## Development conventions
 
@@ -37,4 +38,4 @@ The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. With only the i
 
 Run `./gradlew :app:testDebugUnitTest :app:dokkaGenerate` to check handwritten declarations and generate the [Dokka](https://kotlinlang.org/docs/dokka-gradle.html) handbook under `app/build/dokka/html/`. The [coverage test](app/src/test/java/com/nyoike/myday/KDocCoverageTest.kt) parses all Kotlin source sets, including unit and Android tests. It checks named functions, types and non-local properties, regardless of visibility. A deliberately undocumented private function verifies that omissions fail the check. Review the accuracy of the text, constructor parameter descriptions, local variable intent and callback behavior manually.
 
-The [Day package guide](docs/day.md) explains state, time and gesture ownership.
+The [Day package guide](docs/day.md) explains state, time and gesture ownership and includes [renders of both themes and the editor](docs/day.md#verification).
